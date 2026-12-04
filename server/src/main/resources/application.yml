@@ -63,6 +63,7 @@ app:
     bucket-name: ${MINIO_BUCKET:dovideo-private}
     presign-expiry-minutes: 5
     temp-chunk-prefix: temp_chunks/
+    staging-prefix: staging/
     video-prefix: videos/
     lifecycle-expire-days: 1
   upload:

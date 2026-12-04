@@ -32,10 +32,12 @@ class AnalysisRecoveryJobTest {
         VideoTaskRecord task = VideoTaskRecord.builder()
                 .id(10L)
                 .videoMd5("abc")
+                .goalDigest("g1")
                 .status(TaskStatusEnum.PROCESSING.getCode())
                 .build();
         when(taskRecordMapper.selectList(any())).thenReturn(List.of(task));
         when(stateService.isActive(10L)).thenReturn(false);
+        when(taskRecordMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
         AnalysisRecoveryJob job = new AnalysisRecoveryJob(
                 taskRecordMapper, stateService, taskEventService, metrics, new AppProperties());
 
@@ -43,8 +45,26 @@ class AnalysisRecoveryJobTest {
 
         assertEquals(1, recovered);
         verify(taskRecordMapper).update(isNull(), any(UpdateWrapper.class));
-        verify(stateService).markFailed(any(), any());
+        verify(stateService).markFailed(org.mockito.ArgumentMatchers.eq(10L), org.mockito.ArgumentMatchers.eq("g1"), any());
         verify(metrics).staleRecovered();
+    }
+
+    @Test
+    void shouldSkipMarkingFailedWhenCasUpdateReturnsZeroDueToConcurrentCompletion() {
+        VideoTaskRecord task = VideoTaskRecord.builder()
+                .id(12L)
+                .videoMd5("xyz")
+                .status(TaskStatusEnum.PROCESSING.getCode())
+                .build();
+        when(taskRecordMapper.selectList(any())).thenReturn(List.of(task));
+        when(stateService.isActive(12L)).thenReturn(false);
+        when(taskRecordMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(0);
+        AnalysisRecoveryJob job = new AnalysisRecoveryJob(
+                taskRecordMapper, stateService, taskEventService, metrics, new AppProperties());
+
+        assertEquals(0, job.recoverStaleTasks());
+        verify(stateService, never()).markFailed(any(), any(), any());
+        verify(metrics, never()).staleRecovered();
     }
 
     @Test
@@ -61,5 +81,19 @@ class AnalysisRecoveryJobTest {
 
         assertEquals(0, job.recoverStaleTasks());
         verify(taskRecordMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void shouldSkipRecoveryWhenPeerInstanceHoldsDistributedJobLock() {
+        org.redisson.api.RedissonClient redisson = org.mockito.Mockito.mock(org.redisson.api.RedissonClient.class);
+        org.redisson.api.RLock lock = org.mockito.Mockito.mock(org.redisson.api.RLock.class);
+        when(redisson.getLock(AnalysisRecoveryJob.JOB_LOCK_KEY)).thenReturn(lock);
+        when(lock.tryLock()).thenReturn(false);
+
+        AnalysisRecoveryJob job = new AnalysisRecoveryJob(
+                taskRecordMapper, stateService, taskEventService, metrics, new AppProperties(), redisson);
+
+        assertEquals(0, job.recoverStaleTasks());
+        verify(taskRecordMapper, never()).selectList(any());
     }
 }

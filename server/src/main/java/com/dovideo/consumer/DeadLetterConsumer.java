@@ -1,5 +1,8 @@
 package com.dovideo.consumer;
 
+import com.alibaba.fastjson2.JSON;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.dovideo.client.dto.SummaryResult;
 import com.dovideo.dto.AnalysisTaskMessage;
 import com.dovideo.entity.VideoTaskRecord;
 import com.dovideo.enums.AnalysisStageEnum;
@@ -15,12 +18,12 @@ import org.apache.rocketmq.spring.core.RocketMQListener;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 死信队列消费者（DLQ 兜底）：
  * 当主消费者 3 次 MQ 重投全部耗尽后，消息进入 %DLQ%video-analysis-group。
- * 该监听器负责将 MySQL 与 Redis 状态置为 FAILED，并记录错误原因，
- * 确保前端 3 秒轮询能立刻感知失败并停止转圈，而不是永远等待。
+ * 通过 CAS 条件更新（仅更新仍处于 QUEUED/PROCESSING 且匹配当前 goalDigest 的记录）防止迟到死信覆盖已成功或已切换新目标的任务。
  */
 @Slf4j
 @Component
@@ -40,22 +43,67 @@ public class DeadLetterConsumer implements RocketMQListener<AnalysisTaskMessage>
             log.error("dead_letter_message_invalid payload={}", msg);
             return;
         }
+        Long taskId = msg.getTaskId();
         String errorMsg = "分析重试次数已耗尽，任务进入死信队列，请联系管理员处理";
-        String goalDigest = msg.getUserGoal() == null || msg.getUserGoal().isBlank()
-                ? null : AnalysisTaskKeys.goalDigest(msg.getUserGoal());
-        VideoTaskRecord task = taskRecordMapper.selectById(msg.getTaskId());
-        if (task != null) {
-            task.setStatus(TaskStatusEnum.FAILED.getCode());
-            task.setUserGoal(msg.getUserGoal());
-            task.setGoalDigest(goalDigest);
-            task.setErrorMsg(errorMsg);
-            task.setUpdateTime(LocalDateTime.now());
-            taskRecordMapper.updateById(task);
+        String goalDigest = msg.getGoalDigest() != null && !msg.getGoalDigest().isBlank()
+                ? msg.getGoalDigest()
+                : (msg.getUserGoal() == null || msg.getUserGoal().isBlank()
+                        ? null : AnalysisTaskKeys.goalDigest(msg.getUserGoal()));
+        String ownerOrGoal = (msg.getOwnerToken() != null && !msg.getOwnerToken().isBlank())
+                ? msg.getOwnerToken()
+                : goalDigest;
+
+        VideoTaskRecord current = taskRecordMapper.selectById(taskId);
+        if (current == null) {
+            return;
         }
-        stateService.markFailed(msg.getTaskId(), errorMsg);
-        stateService.releaseActive(msg.getTaskId());
-        log.error("dead_letter_task_marked_failed taskId={} videoMd5={}", msg.getTaskId(), msg.getVideoMd5());
+        if (current.getStatus() != null && current.getStatus() == TaskStatusEnum.SUCCESS.getCode()) {
+            log.info("dead_letter_ignored_already_succeeded taskId={}", taskId);
+            return;
+        }
+        if (current.getGoalDigest() != null && goalDigest != null
+                && !goalDigest.equals(current.getGoalDigest())) {
+            log.info("dead_letter_ignored_stale_goal taskId={} dlqGoal={} currentGoal={}",
+                    taskId, goalDigest, current.getGoalDigest());
+            return;
+        }
+
+        UpdateWrapper<VideoTaskRecord> casUpdate = new UpdateWrapper<VideoTaskRecord>()
+                .eq("id", taskId)
+                .in("status", List.of(
+                        TaskStatusEnum.QUEUED.getCode(),
+                        TaskStatusEnum.PROCESSING.getCode()));
+        if (goalDigest != null) {
+            casUpdate.and(w -> w.isNull("goal_digest").or().eq("goal_digest", goalDigest));
+        }
+        int updated = taskRecordMapper.update(null, casUpdate
+                .set("status", TaskStatusEnum.FAILED.getCode())
+                .set("user_goal", msg.getUserGoal())
+                .set("goal_digest", goalDigest)
+                .set("error_msg", errorMsg)
+                .set("update_time", LocalDateTime.now()));
+
+        if (updated == 0) {
+            log.info("dead_letter_cas_skipped taskId={}", taskId);
+            return;
+        }
+
+        stateService.markFailed(taskId, goalDigest, errorMsg);
+        if (ownerOrGoal != null) {
+            stateService.releaseActiveIfOwned(taskId, ownerOrGoal);
+        } else {
+            stateService.releaseActive(taskId);
+        }
+
+        SummaryResult preserved = goalDigest == null
+                ? null : stateService.readSummaryCheckpoint(msg.getVideoMd5(), goalDigest);
+        if (preserved != null) {
+            log.error("dead_letter_checkpoint_preserved taskId={} videoMd5={} goalDigest={} summaryJson={}",
+                    taskId, msg.getVideoMd5(), goalDigest, JSON.toJSONString(preserved));
+        } else {
+            log.error("dead_letter_task_marked_failed taskId={} videoMd5={}", taskId, msg.getVideoMd5());
+        }
         taskEventService.publishStage(
-                msg.getTaskId(), AnalysisStageEnum.FAILED, errorMsg, 0, errorMsg);
+                taskId, AnalysisStageEnum.FAILED, errorMsg, 0, errorMsg);
     }
 }

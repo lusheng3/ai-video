@@ -1,27 +1,33 @@
 # AGENTS.md —— AI长视频解析平台开发规范
 
-本项目严格对齐简历「项目二：AI长视频解析平台」，聚焦高并发与高可靠 Java 后端架构。
+本项目聚焦高并发、可恢复、可观测的 Java 后端分布式异步架构。
 
 ## MQ 消费者开发规范（Skill）
 
 ### 背景
-本项目所有视频处理任务（音频提取、ASR 语音转写、DeepSeek 结构化总结）统一通过 RocketMQ 异步消费。
-每个消费者必须严格遵循以下**标准六步流程**，不允许跳步或改变顺序：
+本项目所有视频处理任务（音频提取、分段 ASR 语音转写、短稿单轮 / 超长稿 Map-Reduce 结构化总结）统一通过 RocketMQ 异步消费。
+消费者 `VideoAnalysisConsumer` 严格遵循以下**六步标准流程**：
 
-1. **解析消息体**：提取 `videoMd5` 和 `taskId`。
-2. **获取分布式锁**：用 Redisson 基于 `videoMd5` 获取分布式锁（Key 格式：`lock:video:{videoMd5}`），调用 `tryLock()` 且不指定固定 `leaseTime`，启用 WatchDog 自动续期。
-3. **抢锁失败处理**：直接 `return`（ACK 确认），说明有其他线程正在处理同一视频任务。
-4. **二次幂等校验**：抢锁成功后查 MySQL 任务状态，若已完成则释放锁并 `return`。
-5. **执行核心业务逻辑**：这是唯一允许变化的部分（第三方 API 调用必须包裹 `1s -> 2s -> 4s` 指数退避重试，最多 3 次）。
-6. **状态落盘与唯一索引兜底**：更新 MySQL 任务状态为“已完成”（捕获 `DuplicateKeyException` 唯一键冲突作为物理防重兜底），更新 Redis 状态，在 `finally` 块中释放锁。
+1. **解析与校验消息体**：提取 `taskId`、`videoMd5`、`minioPath` 与标准化 `userGoal` / `goalDigest`。
+2. **争抢双粒度 WatchDog 分布式锁**：
+   - 先获取目标锁 `lock:analysis:{videoMd5}:{goalDigest}`（防同一视频同一分析目标并发重复烧钱）；
+   - 若等锁超时且仍无同目标结果，**抛出异常交回 RocketMQ 阶梯延迟重试**（严禁静默 `return` 吞掉消息导致后到任务永久卡在 `QUEUED`）。
+3. **二次幂等与目标复用校验**：抢到目标锁后核查任务最新 `goalDigest` 与 `ai_summary_result(video_md5, goal_digest)`，若前序消费者已完成同目标分析，直接复用结果标记 `SUCCESS` 并返回。
+4. **内容锁保护下的分段 ASR 与提前解锁**：
+   - 获取内容锁 `lock:analysis-content:{videoMd5}` 确保同一视频多目标并发时 ASR 只执行一次；
+   - Java 21 虚拟线程排空 FFmpeg 输出流并施加硬超时保护，按 300 秒切段转写并逐段写入 `checkpoint:asr-segments:{videoMd5}`；
+   - **逐字稿落库后立即提前释放 `contentLock`**，让不同 `userGoal` 的下游大模型总结并行执行。
+5. **阶段级 Checkpoint 保护下的 LLM 总结**：
+   - 先读 `checkpoint:summary:{videoMd5}:{goalDigest}`；未命中时调用大模型（包裹 `1s -> 2s -> 4s + Jitter` 指数退避重试，超 2.4 万字自动切换 Map-Reduce 分层归纳），拿到结果后**先写入 Redis Summary Checkpoint** 再执行数据库持久化。
+6. **事务落盘、唯一索引兜底与锁释放**：
+   - 在本地事务中写入 `video_transcription`（`uk_transcription_md5`）与 `ai_summary_result`（`uk_summary_video_goal`），捕获 `DuplicateKeyException` 作为底层物理防重底线；
+   - 清理阶段 Checkpoint，通过 Redis Pub/Sub 广播 `COMPLETED` 事件，并在 `finally` 块中校验 `isHeldByCurrentThread()` 安全释放全部锁。
 
-### 异常处理与锁释放铁律
-- 核心业务逻辑中的未恢复异常必须抛出，不允许 `catch` 后吞掉，交由 RocketMQ 阶梯延迟重试（最多 3 次后转入死信队列标记为“失败”）。
-- 锁的释放必须放在 `finally` 块中，且释放前必须检查 `lock.isHeldByCurrentThread()`。
-- 禁止在消费者中使用本地锁（`synchronized` / `ReentrantLock`），禁止硬编码锁过期时间。
+### 异常处理铁律
+- 区分瞬时故障（网络超时、HTTP `429`、`5xx`）与永久故障（HTTP `400/401/403`）：永久故障立即标记 `FAILED` 快速失败，不空耗 MQ 重试次数。
+- 可恢复异常向上抛出触发 RocketMQ 阶梯延迟重投（`maxReconsumeTimes = 3`），耗尽后进入 `DeadLetterConsumer` 标记失败并保留 Checkpoint 审计日志。
+- 禁止在消费者中使用本地锁（`synchronized` / `ReentrantLock`），禁止硬编码分布式锁 `leaseTime`。
 
 ## 重要提示
 
-- 写任何代码前必须完整阅读 memory-bank/@architecture.md
-- 写任何代码前必须完整阅读 memory-bank/@design-document.md
-- 每完成一个重大功能或里程碑后，必须更新 memory-bank/@architecture.md
+- 修改架构或核心状态机前请同步阅读并维护 `memory-bank/architecture.md` 与 `memory-bank/design-document.md`。

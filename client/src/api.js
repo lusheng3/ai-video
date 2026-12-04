@@ -63,6 +63,9 @@ export const api = {
     method: 'POST',
     body: JSON.stringify(body)
   }),
+  logout: () => request('/api/user/logout', {
+    method: 'POST'
+  }),
   checkUpload: (params, options = {}) => request(`/api/upload/check?${new URLSearchParams(params)}`, options),
   uploadChunk: (params, blob, options = {}) => {
     const form = new FormData()

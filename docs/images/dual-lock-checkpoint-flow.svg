@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 650" width="1200" height="650">
+  <defs>
+    <linearGradient id="cBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b0f17"/>
+      <stop offset="100%" stop-color="#141926"/>
+    </linearGradient>
+    <marker id="cArrG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <marker id="cArrA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+    <marker id="cArrR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="650" rx="16" fill="url(#cBg)" stroke="#263145" stroke-width="2"/>
+  <text x="38" y="44" fill="#f0f4f8" font-size="21" font-weight="700" font-family="system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif">双粒度 WatchDog 锁并行协同 &amp; 阶段级 Checkpoint 零重复烧钱容错</text>
+  <text x="38" y="68" fill="#8b94a7" font-size="13" font-family="system-ui, 'PingFang SC', sans-serif">解决“单锁串行阻塞多目标总结”、“抢锁失败 return 吞消息卡死”以及“写库宕机重投重复消耗 4 倍大模型 Token”三大难题</text>
+
+  <!-- Top Section: Dual-Lock Timeline Comparison -->
+  <rect x="36" y="92" width="1128" height="252" rx="12" fill="#161e2e" stroke="#334155" stroke-width="1.5"/>
+  <text x="58" y="122" fill="#60a5fa" font-size="15" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">核心设计 1：同一视频并发提交不同分析目标（Goal A vs Goal B）时的双锁时序</text>
+
+  <!-- Time Axis -->
+  <line x1="190" y1="146" x2="1130" y2="146" stroke="#475569" stroke-width="1" stroke-dasharray="4 4"/>
+  <text x="190" y="140" fill="#64748b" font-size="11" font-family="Consolas, monospace">T0: 并发拉取消息</text>
+  <text x="640" y="140" fill="#34d399" font-size="11" font-weight="700" font-family="Consolas, monospace">T1: ASR落库，立即提前释放 contentLock！</text>
+  <text x="1030" y="140" fill="#64748b" font-size="11" font-family="Consolas, monospace">T2: 并行落库完成</text>
+
+  <!-- Consumer 1 Track -->
+  <text x="58" y="192" fill="#e2e8f0" font-size="13" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">消费者线程 1</text>
+  <text x="58" y="212" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">(Goal A: 期末考点)</text>
+
+  <rect x="190" y="168" width="140" height="48" rx="6" fill="#1e3a5f" stroke="#3b82f6"/>
+  <text x="202" y="189" fill="#93c5fd" font-size="11.5" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">持锁: analysis(gA)</text>
+  <text x="202" y="207" fill="#93c5fd" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">+ content(md5)</text>
+
+  <rect x="338" y="168" width="296" height="48" rx="6" fill="#1c3a2a" stroke="#10b981"/>
+  <text x="354" y="189" fill="#6ee7b7" font-size="12" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">执行 FFmpeg 抽音 + 分段 ASR 转写</text>
+  <text x="354" y="207" fill="#a7f3d0" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">WatchDog 每 10s 自动续期 → 写入逐字稿表</text>
+
+  <rect x="644" y="168" width="280" height="48" rx="6" fill="#2e1d47" stroke="#a855f7"/>
+  <text x="660" y="189" fill="#d8b4fe" font-size="12" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">调用 DeepSeek 总结 Goal A</text>
+  <text x="660" y="207" fill="#e9d5ff" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">此时已释放 contentLock，仅持目标锁 gA</text>
+
+  <rect x="934" y="168" width="186" height="48" rx="6" fill="#16302b" stroke="#34d399"/>
+  <text x="950" y="196" fill="#34d399" font-size="12" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">落库 Goal A &amp; SSE 完成</text>
+
+  <!-- Consumer 2 Track -->
+  <text x="58" y="274" fill="#e2e8f0" font-size="13" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">消费者线程 2</text>
+  <text x="58" y="294" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">(Goal B: 公式推导)</text>
+
+  <rect x="190" y="250" width="140" height="48" rx="6" fill="#1e3a5f" stroke="#3b82f6"/>
+  <text x="202" y="271" fill="#93c5fd" font-size="11.5" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">持锁: analysis(gB)</text>
+  <text x="202" y="289" fill="#fbbf24" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">等待 content(md5)</text>
+
+  <rect x="338" y="250" width="296" height="48" rx="6" fill="#29251a" stroke="#f59e0b" stroke-dasharray="4 3"/>
+  <text x="354" y="271" fill="#fcd34d" font-size="12" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">阻塞等待线程 1 完成首次语音转写</text>
+  <text x="354" y="289" fill="#fde68a" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">避免同一视频并发跑两次 FFmpeg 与付费 ASR</text>
+
+  <rect x="644" y="250" width="280" height="48" rx="6" fill="#2e1d47" stroke="#a855f7"/>
+  <text x="660" y="271" fill="#34d399" font-size="12" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">⚡ 直接复用逐字稿！并行总结 Goal B</text>
+  <text x="660" y="289" fill="#e9d5ff" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">0 秒 ASR 开销，与线程 1 同时并发调 LLM</text>
+
+  <rect x="934" y="250" width="186" height="48" rx="6" fill="#16302b" stroke="#34d399"/>
+  <text x="950" y="278" fill="#34d399" font-size="12" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">落库 Goal B &amp; SSE 完成</text>
+
+  <!-- Vertical Handover Line -->
+  <line x1="639" y1="216" x2="639" y2="250" stroke="#34d399" stroke-width="2.5" marker-end="url(#cArrG)"/>
+  <text x="190" y="328" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">补充：若同目标 (Goal A + Goal A) 并发到达，后到者在拿锁后直接命中二次幂等校验复用结果；若超 120s 未拿到锁，抛异常交回 MQ 延迟重投，绝不丢单。</text>
+
+  <!-- Bottom Section: Two-Level Retry + Stage Checkpoint -->
+  <rect x="36" y="366" width="1128" height="252" rx="12" fill="#161e2e" stroke="#334155" stroke-width="1.5"/>
+  <text x="58" y="396" fill="#fbbf24" font-size="15" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">核心设计 2：三层分级故障拦截 &amp; 阶段级 Redis Checkpoint（写 MySQL 宕机绝不重烧大模型 Token）</text>
+
+  <!-- Box 1: Segmented ASR Checkpoint -->
+  <rect x="58" y="418" width="248" height="174" rx="10" fill="#1e293b" stroke="#3b82f6"/>
+  <text x="74" y="444" fill="#60a5fa" font-size="13.5" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">1. 分段 ASR 断点续转</text>
+  <text x="74" y="468" fill="#cbd5e1" font-size="11.5" font-family="Consolas, monospace">checkpoint:asr-segments:{md5}</text>
+  <text x="74" y="492" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 每转写完 5 分钟段即写 Hash</text>
+  <text x="74" y="514" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 第 12 段超时触发 MQ 重投时</text>
+  <text x="74" y="534" fill="#34d399" font-size="12" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">  前 11 段 O(1) 命中直接跳过！</text>
+  <text x="74" y="558" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 全稿落库后自动清理该缓存</text>
+
+  <line x1="306" y1="505" x2="336" y2="505" stroke="#fbbf24" stroke-width="2" marker-end="url(#cArrA)"/>
+
+  <!-- Box 2: Inner Backoff & Fast Fail -->
+  <rect x="340" y="418" width="256" height="174" rx="10" fill="#1e293b" stroke="#f59e0b"/>
+  <text x="356" y="444" fill="#fbbf24" font-size="13.5" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">2. 内层退避重试 vs 快速失败</text>
+  <text x="356" y="468" fill="#cbd5e1" font-size="11.5" font-family="Consolas, monospace">1s → 2s → 4s + Random Jitter</text>
+  <text x="356" y="492" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 网络抖动 / 429 / 5xx / 偶发</text>
+  <text x="356" y="512" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">  JSON 残缺：加抖动退避防惊群</text>
+  <text x="356" y="538" fill="#f87171" font-size="12" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">• 400 / 401 / 403 永久错误：</text>
+  <text x="356" y="558" fill="#fca5a5" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">  立即标 FAILED，不烧 MQ 重试</text>
+
+  <line x1="596" y1="505" x2="626" y2="505" stroke="#fbbf24" stroke-width="2" marker-end="url(#cArrA)"/>
+
+  <!-- Box 3: Summary Checkpoint before DB -->
+  <rect x="630" y="418" width="256" height="174" rx="10" fill="#1e293b" stroke="#10b981"/>
+  <text x="646" y="444" fill="#34d399" font-size="13.5" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">3. 落库前预写阶段 Checkpoint</text>
+  <text x="646" y="468" fill="#cbd5e1" font-size="11.5" font-family="Consolas, monospace">checkpoint:summary:{md5}:{g}</text>
+  <text x="646" y="492" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 拿到 Summary 先写 Redis(24h)</text>
+  <text x="646" y="514" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 若紧接着 MySQL 宕机落盘报错：</text>
+  <text x="646" y="536" fill="#34d399" font-size="12" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">  MQ 延迟重投进入时直接读缓存</text>
+  <text x="646" y="556" fill="#34d399" font-size="12" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">  重试写库，0 次重复调大模型！</text>
+
+  <line x1="886" y1="505" x2="916" y2="505" stroke="#f87171" stroke-width="2" marker-end="url(#cArrR)"/>
+
+  <!-- Box 4: Outer MQ Retry & DLQ -->
+  <rect x="920" y="418" width="222" height="174" rx="10" fill="#261722" stroke="#ef4444"/>
+  <text x="936" y="444" fill="#f87171" font-size="13.5" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">4. MQ 阶梯重投与 DLQ 兜底</text>
+  <text x="936" y="468" fill="#fecaca" font-size="11.5" font-family="Consolas, monospace">maxReconsumeTimes = 3</text>
+  <text x="936" y="492" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• Broker 阶梯延迟释放线程</text>
+  <text x="936" y="514" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• 3 次耗尽进入死信队列消费者</text>
+  <text x="936" y="536" fill="#fca5a5" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 更新 FAILED 停止前端转圈</text>
+  <text x="936" y="558" fill="#fbbf24" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 审计日志保留 Checkpoint 结果</text>
+</svg>

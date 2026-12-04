@@ -26,21 +26,21 @@
 1. **切片与计算指纹**：前端读取本地视频文件，按固定 **5MB**（5,242,880 字节）切片，并在 Web Worker 中计算整个文件的 32 位十六进制 MD5（`fileMd5`）及各分片的 `chunkMd5`。
 2. **预检请求（`GET /api/upload/check`）**：
    - 前端携带 `fileMd5`、`fileName`、`totalSize`、`totalChunks` 请求后端；
-   - **情况 1（秒传）**：后端查询 MySQL `video_task_record`（或已完成缓存），若存在相同 `video_md5` 且文件已合并就绪，直接为当前用户生成/复用任务记录并返回 `deduplicated = true` 与 `taskId`、`fileObjectKey`，前端直接跳过上传（100% 进度）；
-   - **情况 2（断点续传）**：若未完成，后端查询 Redis Set `upload:task:{fileMd5}` 的所有成员（`SMEMBERS`），返回已上传成功的分片序号数组 `uploadedChunks`（如 `[0, 1, 4]`）；前端用全集 `{0..totalChunks-1}` 减去 `uploadedChunks` 得到差集，仅上传缺失分片；
+   - **情况 1（同用户秒传）**：后端查询当前用户在 MySQL `video_task_record` 中是否已有相同 `video_md5` 且正式归档就绪（非 `staging/`、非 `MERGING`），若是则直接返回 `deduplicated = true` 与 `taskId`、`fileUrl`，前端直接跳过上传（跨用户禁止仅凭哈希盲目秒传，防伪造哈希越权）；
+   - **情况 2（断点续传）**：若未完成，后端查询用户隔离的 Redis Set `upload:task:{userId}:{fileMd5}` 的所有成员（`SMEMBERS`），返回已上传成功的分片序号数组 `uploadedChunks`（如 `[0, 1, 4]`）；前端用全集 `{0..totalChunks-1}` 减去 `uploadedChunks` 得到差集，仅上传缺失分片；
    - **情况 3（全新上传）**：Redis Set 为空，返回空数组 `[]`，前端从第 0 片开始上传。
 3. **并发上传分片（`POST /api/upload/chunk`，先落盘后记账）**：
    - 前端以最大 3 并发发送分片请求，携带 `fileMd5`、`chunkIndex`、`totalChunks`、`chunkMd5` 与二进制文件流；
-   - 后端先流式读取分片并计算 MD5，与 `chunkMd5` 比对，不一致则拒绝并返回 400（防传输比特翻转）；
-   - 校验通过后，**先**将分片流上传至 MinIO 私有 Bucket 的临时路径 `temp_chunks/{fileMd5}/{chunkIndex}`；
-   - MinIO 落盘成功后，**后**执行 Redis `SADD upload:task:{fileMd5} {chunkIndex}`，并设置/刷新 Key 过期时间为 **24 小时**。
+   - 后端先以 64KB 缓冲区流式读取分片并计算 MD5，与 `chunkMd5` 比对，不一致则拒绝并返回 400（零堆内存膨胀、防传输比特翻转）；
+   - 校验通过后，**先**将分片流上传至 MinIO 私有 Bucket 的用户隔离临时路径 `temp_chunks/{userId}/{fileMd5}/{chunkIndex}`；
+   - MinIO 落盘成功后，**后**执行 Redis `SADD upload:task:{userId}:{fileMd5} {chunkIndex}`，并设置/刷新 Key 过期时间为 **24 小时**。
 4. **前端触发合并（`POST /api/upload/merge`，前端当总指挥）**：
    - 前端确认所有分片请求均返回 200 OK 后，主动发起一次 `/api/upload/merge` 请求；
-   - **第 1 步（合并锁 + 状态幂等）**：后端通过 Redisson 尝试获取合并锁 `dovideo:merge:{fileMd5}`，未抢到锁返回 `HTTP 409`；抢到锁后先查 MySQL 是否已存在合并完成的记录，若已完成直接返回结果；
-   - **第 2 步（校验分片完整性）**：读取 Redis Set `SCARD upload:task:{fileMd5}`，确认已传分片数量严格等于 `totalChunks`；
-   - **第 3 步（状态标记“合并中”）**：在 MySQL `video_task_record` 插入或更新状态为 `5（合并中）`，配合后台定时巡检任务兜底“MinIO 合并成功但 DB 更新失败”的一致性问题；
-   - **第 4 步（MinIO 服务端合并 + 完整 MD5 对拍）**：调用 MinIO `composeObject` API，将 `temp_chunks/{fileMd5}/0..N-1` 在存储引擎内部原子拼接为正式对象 `videos/{fileMd5}/{fileName}`；随后流式读取完整对象并重新计算 MD5，与请求中的 `fileMd5` 对拍；
-   - **第 5 步（落库与清理）**：对拍一致时更新 `video_task_record` 状态为 `0（待分析/已上传）`，清理 MinIO 临时分片与 Redis Set `upload:task:{fileMd5}`，返回 `taskId`；对拍不一致时删除错误成品、清理分片与 Redis 进度，将任务标记为失败并返回 400。
+   - **第 1 步（用户级合并锁 + 状态幂等）**：后端通过 Redisson 尝试获取合并锁 `dovideo:merge:{userId}:{fileMd5}`，未抢到锁返回 `HTTP 409`；抢到锁后先查当前用户是否已存在合并完成的记录，若已完成直接返回结果；
+   - **第 2 步（校验分片完整性与连续性）**：核对 Redis Set `upload:task:{userId}:{fileMd5}` 的有效分片集合精确覆盖连续区间 `[0, totalChunks - 1]`；
+   - **第 3 步（状态标记“合并中”）**：在 MySQL `video_task_record` 插入或复用 `5（合并中）` 记录，配合后台定时巡检任务兜底“MinIO 合并成功但 DB 更新失败”的一致性问题；
+   - **第 4 步（Staging 隔离合并 + 完整 MD5 对拍）**：调用 MinIO `composeObject` API，先将 `temp_chunks/{userId}/{fileMd5}/0..N-1` 在存储引擎内部合成至任务隔离暂存对象 `staging/{taskId}/{fileName}`；随后流式读取暂存对象重新计算完整 MD5，与请求中的 `fileMd5` 对拍；
+   - **第 5 步（归档转正/跨用户复用与清理）**：对拍一致时在 `dovideo:archive:{fileMd5}` 短锁保护下转正至 `videos/{fileMd5}/{fileName}`（或零拷贝复用其他用户已验证的正式对象），更新状态为 `0（待分析/已上传）`，清理暂存副本、当前用户分片与 Redis Set；对拍不一致时仅删除当前任务的 `staging/{taskId}/` 错误暂存对象与当前用户分片（绝不误删他人正式视频），将任务标记为失败并返回 400。
 
 ### 旅程 C：令牌桶限流与 RocketMQ 异步分析提交（50ms 极速响应）
 1. 用户点击“开始 AI 分析”（`POST /api/analysis/submit`），携带 `taskId`（或 `videoMd5`）。
@@ -124,6 +124,8 @@
 - `total_chunks` INT NOT NULL DEFAULT 1
 - `video_md5` VARCHAR(32) NOT NULL（文件 128-bit MD5 的 32 位十六进制字符串）
 - `file_url` VARCHAR(512) NULL（MinIO 内的对象 Key，如 `videos/{md5}/{name}`）
+- `user_goal` VARCHAR(500) NULL（当前分析目标文本）
+- `goal_digest` VARCHAR(64) NULL（标准化目标 SHA-256 摘要）
 - `status` TINYINT NOT NULL DEFAULT 0（状态机：`0` 待上传/已上传待分析，`1` 排队中，`2` 处理中，`3` 已完成，`4` 失败，`5` 合并中）
 - `error_msg` VARCHAR(512) NULL
 - `create_time` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
@@ -143,12 +145,13 @@
 - `create_time` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
 - `update_time` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
 - `is_deleted` TINYINT NOT NULL DEFAULT 0
-- **唯一约束**：`UNIQUE KEY uk_transcription_md5 (video_md5)`、`UNIQUE KEY uk_transcription_task (task_id)`
+- **唯一约束与索引**：`UNIQUE KEY uk_transcription_md5 (video_md5)`（全平台同内容共享单份逐字稿，支持软删行冲突时原子复活）、普通索引 `KEY idx_transcription_task (task_id)`
 
 #### 表 4：`ai_summary_result`（AI 分析结果表 — 垂直分表）
 - `id` BIGINT PK AUTO_INCREMENT
 - `task_id` BIGINT NOT NULL
 - `video_md5` VARCHAR(32) NOT NULL
+- `goal_digest` VARCHAR(64) NOT NULL（目标 SHA-256 摘要）
 - `structured_data` JSON NOT NULL（结构化总结：`{"summary": "...", "key_points": [...], "chapters": [...]}`）
 - `token_cost` INT NOT NULL DEFAULT 0
 - `create_time` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
@@ -161,15 +164,19 @@
 | Key 格式 | Redis 类型 | TTL | 用途说明 |
 |---|---|---|---|
 | `auth:token:{token}` | String (JSON) | 24h | 登录会话用户信息 |
-| `upload:task:{fileMd5}` | **Set** | 24h | 存储已成功上传的分片序号 `chunkNumber`（天然去重 + O(1) 查询） |
-| `upload:meta:{fileMd5}` | Hash | 24h | 存储上传会话元数据（`fileName`, `totalSize`, `totalChunks`, `userId`） |
-| `dovideo:merge:{fileMd5}` | Redisson Lock | WatchDog | `/merge` 接口合并互斥锁 |
-| `rate_limiter:{api}:{userId}` | **Hash** | 60s | 令牌桶状态：`tokens`（余量）、`last_time`（上次毫秒时间戳），由 Lua 脚本原子操作 |
+| `upload:task:{userId}:{fileMd5}` | **Set** | 24h | 用户隔离存储已成功上传的分片序号 `chunkIndex`（天然去重 + O(1) 查询） |
+| `dovideo:merge:{userId}:{fileMd5}` | Redisson Lock | WatchDog | `/merge` 接口用户级合并互斥锁 |
+| `dovideo:archive:{fileMd5}` | Redisson Lock | WatchDog | `staging/` 暂存对象转正归档至 `videos/` 时的短暂互斥锁 |
+| `rate_limiter:{api}:{userId}` | **Hash** | 60s | 令牌桶状态：`tokens`、`last_time`（Lua 内调用 Redis `TIME`，Redis 异常自动降级本地桶） |
 | `analysis:active:task:{taskId}` | String | 6h | 请求层 SET NX 活动任务 Key，防前端狂点和重复 MQ |
 | `video:status:{taskId}` | String | 6h | 任务状态快照 |
+| `video:stage:{taskId}` | String (JSON) | 6h | SSE 首帧补发与轮询降级共用的细粒度阶段进度快照 |
+| `checkpoint:asr-segments:{videoMd5}` | **Hash** | 24h | 分段级 ASR 转写断点缓存（`segmentIndex -> text`），防后段失败重跑前序分段 |
+| `checkpoint:summary:{videoMd5}:{goalDigest}` | String (JSON) | 24h | 阶段级大模型总结缓存（写 MySQL 前暂存，DB 抖动重投直接恢复，0 重复烧钱） |
 | `analysis:completed:{videoMd5}:{goalDigest}` | String | 7d | 同视频同目标完成标记 |
-| `lock:analysis:{videoMd5}:{goalDigest}` | Redisson Lock | WatchDog | 同目标消费者互斥 |
-| `lock:analysis-content:{videoMd5}` | Redisson Lock | WatchDog | ASR/逐字稿内容级互斥与复用 |
+| `lock:analysis:{videoMd5}:{goalDigest}` | Redisson Lock | WatchDog | 同目标消费者互斥锁 |
+| `lock:analysis-content:{videoMd5}` | Redisson Lock | WatchDog | ASR/逐字稿内容级互斥锁（转写完成后提前释放，支持多目标总结并行） |
+| `dovideo:job:upload-reconcile` / `analysis-recovery` | Redisson Lock | WatchDog | 后台定时自愈巡检任务的多实例互斥锁 |
 
 ---
 

@@ -36,7 +36,7 @@ jmeter -n -t dovideo-benchmark.jmx ^
 
 - **线程组 1**：`Aggregate Report` 的 `Average` / `99% Line` 即异步提交 RT；同任务当前采用任务级活动 Key，因此重复目标会返回 409；
 - **线程组 2**：轮询接口的 P95 应远低于 50ms（只查 Redis / MySQL）；
-- **线程组 3**：`Error %` 会显示约 50%，这是**预期行为**（429 被断言视为通过），日志中可看到 `rate_limit_exceeded`；
+- **线程组 3**：前 5 次通过限流（202/409），后 5 次返回 HTTP 429（断言已启用 `assume_success=true`，符合预期状态码均计为断言通过），日志中可看到 `rate_limit_exceeded`；
 - **线程组 4**：`elapsedMs` 约 3000ms（Mock 延迟 1.5s + 1.5s），与线程组 1 的 ~50ms 形成鲜明对比。
 
 ## 5. 注意事项

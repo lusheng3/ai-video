@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 680" width="1200" height="680">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b0e14"/>
+      <stop offset="100%" stop-color="#131824"/>
+    </linearGradient>
+    <linearGradient id="accentBlue" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#4f8cff"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="accentGreen" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <linearGradient id="accentAmber" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#fbbf24"/>
+    </linearGradient>
+    <linearGradient id="accentPurple" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#8b5cf6"/>
+      <stop offset="100%" stop-color="#c084fc"/>
+    </linearGradient>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#4f8cff"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1200" height="680" rx="16" fill="url(#bgGrad)" stroke="#242c3d" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="40" y="48" fill="#f0f4f8" font-size="24" font-weight="700" font-family="system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">DoVideo AI · 高并发异步长视频解析平台架构全景</text>
+  <text x="40" y="74" fill="#8b94a7" font-size="13" font-family="system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">Java 21 · Spring Boot 3.5 · RocketMQ 5.3 · Redis 7 + Redisson · MinIO S3 · MySQL 8 + Flyway · Prometheus</text>
+
+  <!-- Column 1: Vue 3 Workbench -->
+  <rect x="36" y="104" width="230" height="536" rx="12" fill="#161b26" stroke="#2d3748" stroke-width="1.5"/>
+  <rect x="36" y="104" width="230" height="6" rx="3" fill="url(#accentBlue)"/>
+  <text x="54" y="136" fill="#60a5fa" font-size="16" font-weight="700" font-family="system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif">1. Vue 3 客户端工作台</text>
+
+  <rect x="52" y="154" width="198" height="106" rx="8" fill="#1e2533" stroke="#334155"/>
+  <text x="66" y="178" fill="#e2e8f0" font-size="13" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">Web Worker 指纹与切片</text>
+  <text x="66" y="200" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 5 MB 固定切片 + 单片 MD5</text>
+  <text x="66" y="220" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 3 并发调度 + 退避重试</text>
+  <text x="66" y="240" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• /check 差集断点续传</text>
+
+  <rect x="52" y="278" width="198" height="106" rx="8" fill="#1e2533" stroke="#334155"/>
+  <text x="66" y="302" fill="#e2e8f0" font-size="13" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">Fetch SSE 实时流与降级</text>
+  <text x="66" y="324" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 携带 Bearer Token 鉴权</text>
+  <text x="66" y="344" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 首帧快照补发防丢状态</text>
+  <text x="66" y="364" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 断线退避 → 3s 轮询兜底</text>
+
+  <rect x="52" y="402" width="198" height="106" rx="8" fill="#1e2533" stroke="#334155"/>
+  <text x="66" y="426" fill="#e2e8f0" font-size="13" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">多目标分析与安全回放</text>
+  <text x="66" y="448" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 自定义 userGoal 目标</text>
+  <text x="66" y="468" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 摘要 / 要点 / 时间轴章节</text>
+  <text x="66" y="488" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 5 分钟预签名 URL 播放</text>
+
+  <rect x="52" y="526" width="198" height="94" rx="8" fill="#172234" stroke="#2563eb" stroke-dasharray="4 3"/>
+  <text x="66" y="550" fill="#60a5fa" font-size="13" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">免后端 ?demo 预览模式</text>
+  <text x="66" y="572" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">内置真实课程转写与总结</text>
+  <text x="66" y="592" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">样本，一键交互演示工作台</text>
+
+  <!-- Column 2: Spring Boot API Gateway & Control Plane -->
+  <rect x="310" y="104" width="268" height="536" rx="12" fill="#161b26" stroke="#2d3748" stroke-width="1.5"/>
+  <rect x="310" y="104" width="268" height="6" rx="3" fill="url(#accentGreen)"/>
+  <text x="328" y="136" fill="#34d399" font-size="16" font-weight="700" font-family="system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif">2. Spring Boot 无状态接入层</text>
+
+  <rect x="326" y="154" width="236" height="106" rx="8" fill="#1e2533" stroke="#334155"/>
+  <text x="340" y="178" fill="#e2e8f0" font-size="13" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">鉴权与双模令牌桶 (@RateLimit)</text>
+  <text x="340" y="200" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• PBKDF2 盐值哈希 + Redis 会话</text>
+  <text x="340" y="220" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• Lua + Redis TIME 区分免费/VIP</text>
+  <text x="340" y="240" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• Redis 异常自动降级本地令牌桶</text>
+
+  <rect x="326" y="278" width="236" height="114" rx="8" fill="#1e2533" stroke="#334155"/>
+  <text x="340" y="302" fill="#e2e8f0" font-size="13" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">UploadService 隔离上传与归档</text>
+  <text x="340" y="324" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 64KB 流式算分片 MD5 (零堆膨胀)</text>
+  <text x="340" y="344" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• userId 隔离分片池与合并锁</text>
+  <text x="340" y="364" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• Staging 合成 → 全量 MD5 验真</text>
+
+  <rect x="326" y="410" width="236" height="106" rx="8" fill="#1e2533" stroke="#334155"/>
+  <text x="340" y="434" fill="#e2e8f0" font-size="13" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">AnalysisService 极速异步提交</text>
+  <text x="340" y="456" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 同目标历史结果 O(1) 直接复用</text>
+  <text x="340" y="476" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• SET NX 抢占 activeKey (防狂点)</text>
+  <text x="340" y="496" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• SyncSend 投递 MQ · 均 15.5ms</text>
+
+  <rect x="326" y="534" width="236" height="86" rx="8" fill="#1e2533" stroke="#334155"/>
+  <text x="340" y="558" fill="#e2e8f0" font-size="13" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">分布式自愈巡检 + Prometheus</text>
+  <text x="340" y="580" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• Redisson 任务锁防多节点重复巡检</text>
+  <text x="340" y="600" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 校准合并中断任务 &amp; 恢复失联任务</text>
+
+  <!-- Column 3: Storage & Middleware Layer -->
+  <rect x="622" y="104" width="242" height="536" rx="12" fill="#161b26" stroke="#2d3748" stroke-width="1.5"/>
+  <rect x="622" y="104" width="242" height="6" rx="3" fill="url(#accentAmber)"/>
+  <text x="640" y="136" fill="#fbbf24" font-size="16" font-weight="700" font-family="system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif">3. 中间件与数据底座</text>
+
+  <rect x="638" y="154" width="210" height="110" rx="8" fill="#1e2533" stroke="#334155"/>
+  <text x="650" y="178" fill="#fbbf24" font-size="13" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">Redis 7 + Redisson</text>
+  <text x="650" y="198" fill="#94a3b8" font-size="11" font-family="Consolas, monospace">upload:task:{uid}:{md5}</text>
+  <text x="650" y="216" fill="#94a3b8" font-size="11" font-family="Consolas, monospace">lock:analysis:{md5}:{goal}</text>
+  <text x="650" y="234" fill="#94a3b8" font-size="11" font-family="Consolas, monospace">checkpoint:summary / asr</text>
+  <text x="650" y="252" fill="#94a3b8" font-size="11" font-family="Consolas, monospace">PubSub: dovideo:task-events</text>
+
+  <rect x="638" y="280" width="210" height="106" rx="8" fill="#1e2533" stroke="#334155"/>
+  <text x="652" y="304" fill="#fb923c" font-size="13" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">RocketMQ 5.3 缓冲削峰</text>
+  <text x="652" y="326" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• video-analysis-topic</text>
+  <text x="652" y="346" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 阶梯延迟重投 (Max = 3)</text>
+  <text x="652" y="366" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• %DLQ% 死信队列兜底告警</text>
+
+  <rect x="638" y="402" width="210" height="104" rx="8" fill="#1e2533" stroke="#334155"/>
+  <text x="652" y="426" fill="#f472b6" font-size="13" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">MinIO 私有对象存储</text>
+  <text x="650" y="448" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• 分片与暂存 1 天自动过期</text>
+  <text x="650" y="468" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• videos/ 跨用户内容级去重</text>
+  <text x="650" y="488" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• Private Bucket + Pre-signed</text>
+
+  <rect x="638" y="522" width="210" height="98" rx="8" fill="#1e2533" stroke="#334155"/>
+  <text x="650" y="546" fill="#38bdf8" font-size="13" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">MySQL 8 垂直分表 + Flyway</text>
+  <text x="650" y="566" fill="#94a3b8" font-size="11" font-family="Consolas, monospace">user_info · video_task_record</text>
+  <text x="650" y="584" fill="#94a3b8" font-size="11" font-family="Consolas, monospace">video_transcription (uk_md5)</text>
+  <text x="650" y="602" fill="#94a3b8" font-size="11" font-family="Consolas, monospace">ai_summary_result (md5,goal)</text>
+
+  <!-- Column 4: Async Consumer & AI Engine -->
+  <rect x="908" y="104" width="256" height="536" rx="12" fill="#161b26" stroke="#2d3748" stroke-width="1.5"/>
+  <rect x="908" y="104" width="256" height="6" rx="3" fill="url(#accentPurple)"/>
+  <text x="926" y="136" fill="#c084fc" font-size="16" font-weight="700" font-family="system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif">4. 异步消费与 AI 解析引擎</text>
+
+  <rect x="924" y="154" width="224" height="112" rx="8" fill="#1e2533" stroke="#334155"/>
+  <text x="938" y="178" fill="#e2e8f0" font-size="13" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">双粒度 WatchDog 锁协同</text>
+  <text x="938" y="200" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• 目标锁防同目标并发重复烧钱</text>
+  <text x="938" y="220" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 内容锁保 ASR 只跑一次</text>
+  <text x="938" y="240" fill="#34d399" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 转写完提前释放内容锁并行总结</text>
+
+  <rect x="924" y="282" width="224" height="114" rx="8" fill="#1e2533" stroke="#334155"/>
+  <text x="938" y="306" fill="#e2e8f0" font-size="13" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">FFmpeg 抽音 + 分段 ASR</text>
+  <text x="938" y="328" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 虚拟线程排流 + 硬超时防死锁</text>
+  <text x="938" y="348" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 16kHz 单声道 300s 切片转写</text>
+  <text x="938" y="368" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 分段 Checkpoint 免重跑前序段</text>
+
+  <rect x="924" y="412" width="224" height="112" rx="8" fill="#1e2533" stroke="#334155"/>
+  <text x="938" y="436" fill="#e2e8f0" font-size="13" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">Map-Reduce 分层 LLM 总结</text>
+  <text x="938" y="458" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 四段式 Prompt + JSON 约束</text>
+  <text x="938" y="478" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">• 超 2.4 万字自动分段归纳汇总</text>
+  <text x="938" y="498" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• 指数退避+抖动 / 401 快速失败</text>
+
+  <rect x="924" y="540" width="224" height="80" rx="8" fill="#231c34" stroke="#8b5cf6"/>
+  <text x="938" y="564" fill="#c084fc" font-size="13" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">阶段 Checkpoint + 唯一键落库</text>
+  <text x="938" y="586" fill="#cbd5e1" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">写库前暂存 Summary，DB 抖动</text>
+  <text x="938" y="604" fill="#cbd5e1" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">重投直接恢复，0 重复 Token！</text>
+
+  <!-- Connectors -->
+  <line x1="266" y1="210" x2="306" y2="210" stroke="#4f8cff" stroke-width="2" marker-end="url(#arrowBlue)"/>
+  <line x1="306" y1="330" x2="268" y2="330" stroke="#34d399" stroke-width="2" marker-end="url(#arrowGreen)"/>
+  <line x1="266" y1="455" x2="306" y2="455" stroke="#4f8cff" stroke-width="2" marker-end="url(#arrowBlue)"/>
+
+  <line x1="578" y1="210" x2="618" y2="210" stroke="#34d399" stroke-width="2" marker-end="url(#arrowGreen)"/>
+  <line x1="578" y1="335" x2="618" y2="445" stroke="#fbbf24" stroke-width="2" marker-end="url(#arrowAmber)"/>
+  <line x1="578" y1="465" x2="618" y2="335" stroke="#34d399" stroke-width="2" marker-end="url(#arrowGreen)"/>
+  <line x1="578" y1="570" x2="618" y2="570" stroke="#4f8cff" stroke-width="2" marker-end="url(#arrowBlue)"/>
+
+  <line x1="864" y1="335" x2="904" y2="215" stroke="#fbbf24" stroke-width="2" marker-end="url(#arrowAmber)"/>
+  <line x1="908" y1="245" x2="868" y2="215" stroke="#4f8cff" stroke-width="2" marker-end="url(#arrowBlue)"/>
+  <line x1="908" y1="340" x2="868" y2="450" stroke="#fbbf24" stroke-width="2" marker-end="url(#arrowAmber)"/>
+  <line x1="908" y1="580" x2="868" y2="570" stroke="#34d399" stroke-width="2" marker-end="url(#arrowGreen)"/>
+</svg>

@@ -17,8 +17,15 @@
 local key = KEYS[1]
 local rate = tonumber(ARGV[1])
 local capacity = tonumber(ARGV[2])
-local now = tonumber(ARGV[3])
+local client_now = tonumber(ARGV[3])
 local expire_seconds = tonumber(ARGV[4])
+
+-- 优先使用 Redis 服务端单点时钟，消除多实例部署下的应用节点 NTP 时钟漂移误差
+local server_time = redis.call('TIME')
+local now = client_now
+if server_time ~= nil and server_time[1] ~= nil and server_time[2] ~= nil then
+    now = tonumber(server_time[1]) * 1000 + math.floor(tonumber(server_time[2]) / 1000)
+end
 
 -- 第一步：取出桶状态，通过惰性计算算出这段时间应该补充多少令牌
 local bucket = redis.call('HMGET', key, 'tokens', 'last_time')
@@ -39,12 +46,12 @@ end
 -- 第二步 & 第三步：判断令牌是否大于等于 1，并执行原子扣减
 if tokens >= 1.0 then
     tokens = tokens - 1.0
-    redis.call('HMSET', key, 'tokens', tostring(tokens), 'last_time', tostring(now))
+    redis.call('HSET', key, 'tokens', tostring(tokens), 'last_time', tostring(now))
     redis.call('EXPIRE', key, expire_seconds)
     return 1
 else
     -- 令牌不够：不扣减，直接返回 0（限流），同时刷新过期时间
-    redis.call('HMSET', key, 'tokens', tostring(tokens), 'last_time', tostring(now))
+    redis.call('HSET', key, 'tokens', tostring(tokens), 'last_time', tostring(now))
     redis.call('EXPIRE', key, expire_seconds)
     return 0
 end

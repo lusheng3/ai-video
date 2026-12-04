@@ -46,7 +46,7 @@ public class UploadController {
     }
 
     /**
-     * 2. 分片上传接口（先校验分片MD5并落盘MinIO，成功后再写入Redis Set）
+     * 2. 分片上传接口（按 userId 隔离临时分片，流式校验分片 MD5 并先落盘 MinIO，成功后再写入 Redis Set）
      */
     @PostMapping("/upload/chunk")
     public Result<Void> uploadChunk(
@@ -54,8 +54,9 @@ public class UploadController {
             @RequestParam int chunkIndex,
             @RequestParam int totalChunks,
             @RequestParam(required = false) String chunkMd5,
-            @RequestParam("file") MultipartFile file) {
-        uploadService.uploadChunk(fileMd5, chunkIndex, totalChunks, chunkMd5, file);
+            @RequestParam("file") MultipartFile file,
+            @RequestAttribute(AuthService.ATTR_USER_ID) Long userId) {
+        uploadService.uploadChunk(userId, fileMd5, chunkIndex, totalChunks, chunkMd5, file);
         return Result.ok();
     }
 

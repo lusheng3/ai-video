@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 620" width="1200" height="620">
+  <defs>
+    <linearGradient id="uBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b0f17"/>
+      <stop offset="100%" stop-color="#131a27"/>
+    </linearGradient>
+    <marker id="uArrB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#4f8cff"/>
+    </marker>
+    <marker id="uArrG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <marker id="uArrR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171"/>
+    </marker>
+    <marker id="uArrA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="620" rx="16" fill="url(#uBg)" stroke="#263145" stroke-width="2"/>
+  <text x="38" y="44" fill="#f0f4f8" font-size="21" font-weight="700" font-family="system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif">大文件分片断点续传、Staging 隔离合并与防哈希欺骗归档全流程</text>
+  <text x="38" y="68" fill="#8b94a7" font-size="13" font-family="system-ui, 'PingFang SC', sans-serif">解决弱网中断重传、JVM 堆内存溢出、并发合并冲突、跨用户伪造 MD5 越权秒传及同名覆盖误删五大核心问题</text>
+
+  <!-- Phase 1: Client Web Worker + Pre-check -->
+  <rect x="36" y="94" width="256" height="228" rx="12" fill="#161e2e" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="54" y="122" fill="#60a5fa" font-size="15" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">阶段 1：Web Worker 指纹与预检</text>
+  <rect x="52" y="138" width="224" height="64" rx="8" fill="#1e293b"/>
+  <text x="66" y="160" fill="#e2e8f0" font-size="12.5" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">增量计算 MD5 (不阻塞 UI 线程)</text>
+  <text x="66" y="180" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">固定 5MB 切片 (满足 S3 合并阈值)</text>
+  <text x="66" y="196" fill="#94a3b8" font-size="11" font-family="Consolas, monospace">GET /api/upload/check (预检)</text>
+
+  <rect x="52" y="214" width="224" height="94" rx="8" fill="#172336" stroke="#2563eb" stroke-dasharray="4 3"/>
+  <text x="66" y="236" fill="#34d399" font-size="12" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">✓ 同用户已归档：直接秒传 (100%)</text>
+  <text x="66" y="258" fill="#fbbf24" font-size="12" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">⚡ 跨用户同 MD5：禁止盲目秒传！</text>
+  <text x="66" y="278" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">必须真实上传校验，防伪造哈希越权</text>
+  <text x="66" y="296" fill="#60a5fa" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">↻ 续传：返回已传集合求差集补传</text>
+
+  <line x1="292" y1="208" x2="326" y2="208" stroke="#4f8cff" stroke-width="2" marker-end="url(#uArrB)"/>
+
+  <!-- Phase 2: Streaming Chunk Upload -->
+  <rect x="330" y="94" width="268" height="228" rx="12" fill="#161e2e" stroke="#10b981" stroke-width="1.5"/>
+  <text x="348" y="122" fill="#34d399" font-size="15" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">阶段 2：先落盘后记账 (用户隔离)</text>
+  <rect x="346" y="138" width="236" height="54" rx="8" fill="#1e293b"/>
+  <text x="360" y="160" fill="#e2e8f0" font-size="12.5" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">1. 64KB 缓冲流式校验 chunkMd5</text>
+  <text x="360" y="180" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">免 getBytes() 堆分配，防高并发 OOM</text>
+
+  <rect x="346" y="202" width="236" height="52" rx="8" fill="#1e293b"/>
+  <text x="360" y="224" fill="#e2e8f0" font-size="12.5" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">2. 先写入用户隔离 MinIO 临时区</text>
+  <text x="360" y="242" fill="#fbbf24" font-size="11" font-family="Consolas, monospace">temp_chunks/{uid}/{md5}/{idx}</text>
+
+  <rect x="346" y="262" width="236" height="48" rx="8" fill="#1e293b"/>
+  <text x="360" y="282" fill="#e2e8f0" font-size="12.5" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">3. 后记账 Redis Set (24h TTL)</text>
+  <text x="360" y="300" fill="#34d399" font-size="11" font-family="Consolas, monospace">SADD upload:task:{uid}:{md5}</text>
+
+  <line x1="598" y1="208" x2="632" y2="208" stroke="#34d399" stroke-width="2" marker-end="url(#uArrG)"/>
+
+  <!-- Phase 3: Staging Compose & Full MD5 Verification -->
+  <rect x="636" y="94" width="528" height="228" rx="12" fill="#161e2e" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="654" y="122" fill="#fbbf24" font-size="15" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">阶段 3：前端总指挥触发 /merge · Staging 暂存合并与完整指纹对拍</text>
+
+  <rect x="654" y="138" width="234" height="78" rx="8" fill="#1e293b"/>
+  <text x="668" y="160" fill="#e2e8f0" font-size="12.5" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">合并互斥锁 + 中间态落库</text>
+  <text x="668" y="180" fill="#94a3b8" font-size="11" font-family="Consolas, monospace">dovideo:merge:{uid}:{md5}</text>
+  <text x="668" y="198" fill="#94a3b8" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">校验 [0..N-1] 连续完整，写 status=5</text>
+
+  <line x1="888" y1="177" x2="912" y2="177" stroke="#fbbf24" stroke-width="2" marker-end="url(#uArrA)"/>
+
+  <rect x="916" y="138" width="230" height="78" rx="8" fill="#1e293b"/>
+  <text x="930" y="160" fill="#e2e8f0" font-size="12.5" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">MinIO 服务端合成至暂存区</text>
+  <text x="930" y="180" fill="#c084fc" font-size="11" font-family="Consolas, monospace">staging/{taskId}/{fileName}</text>
+  <text x="930" y="198" fill="#94a3b8" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">1MB 缓冲流式复算全文件 MD5</text>
+
+  <rect x="654" y="228" width="492" height="78" rx="8" fill="#1b2434" stroke="#475569"/>
+  <text x="670" y="252" fill="#e2e8f0" font-size="13" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">为什么必须先合成到 staging/{taskId}/ 而不是直接写 videos/{md5}/ ？</text>
+  <text x="670" y="274" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">若恶意传伪造分片并用同名合并，直写正式区会覆盖他人视频；对拍失败回滚时</text>
+  <text x="670" y="294" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">还会误删他人视频！先写 staging 暂存区确保完整 MD5 通过前零污染正式池。</text>
+
+  <!-- Bottom Branch Outcomes & Self-Healing -->
+  <!-- Branch Success -->
+  <rect x="36" y="356" width="368" height="228" rx="12" fill="#13221e" stroke="#10b981" stroke-width="1.5"/>
+  <text x="56" y="386" fill="#34d399" font-size="15" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">分支 A：完整 MD5 对拍一致 → 归档或复用</text>
+  <text x="56" y="414" fill="#d1fae5" font-size="12.5" font-family="system-ui, 'PingFang SC', sans-serif">1. 获取归档短锁 dovideo:archive:{md5}</text>
+  <text x="56" y="440" fill="#d1fae5" font-size="12.5" font-family="system-ui, 'PingFang SC', sans-serif">2. 若其他用户已存在验证通过的正式视频：</text>
+  <text x="72" y="462" fill="#6ee7b7" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">→ 直接指向已有 videos/{md5}/ 对象（跨用户去重）</text>
+  <text x="56" y="488" fill="#d1fae5" font-size="12.5" font-family="system-ui, 'PingFang SC', sans-serif">3. 若首次上传：MinIO copyObject 零回传转正归档</text>
+  <text x="56" y="514" fill="#d1fae5" font-size="12.5" font-family="system-ui, 'PingFang SC', sans-serif">4. 删除 staging 暂存副本 + 当前用户分片与 Redis Set</text>
+  <text x="56" y="542" fill="#34d399" font-size="12.5" font-weight="600" font-family="Consolas, monospace">status = 0 (UPLOADED) · 返回 taskId</text>
+
+  <!-- Branch Mismatch -->
+  <rect x="426" y="356" width="352" height="228" rx="12" fill="#26161b" stroke="#ef4444" stroke-width="1.5"/>
+  <text x="446" y="386" fill="#f87171" font-size="15" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">分支 B：完整 MD5 不一致 → 安全熔断清理</text>
+  <text x="446" y="414" fill="#fecaca" font-size="12.5" font-family="system-ui, 'PingFang SC', sans-serif">1. 仅删除当前任务的 staging/{taskId}/ 错误文件</text>
+  <text x="446" y="440" fill="#fecaca" font-size="12.5" font-family="system-ui, 'PingFang SC', sans-serif">2. 仅清空当前 userId 下的临时分片与进度 Set</text>
+  <text x="446" y="466" fill="#fca5a5" font-size="12.5" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">3. 其他用户的正式视频与在传分片 100% 零受影响</text>
+  <text x="446" y="496" fill="#fecaca" font-size="12.5" font-family="system-ui, 'PingFang SC', sans-serif">4. 数据库记录置为 FAILED(4)，file_url 置 NULL</text>
+  <text x="446" y="524" fill="#fecaca" font-size="12.5" font-family="system-ui, 'PingFang SC', sans-serif">5. 前端收到 HTTP 400 提示重新计算并上传</text>
+  <text x="446" y="552" fill="#f87171" font-size="12" font-family="Consolas, monospace">ErrorCode.FILE_MD5_MISMATCH (400)</text>
+
+  <!-- Branch Reconciliation & Lifecycle -->
+  <rect x="800" y="356" width="364" height="228" rx="12" fill="#181d2c" stroke="#8b5cf6" stroke-width="1.5"/>
+  <text x="820" y="386" fill="#c084fc" font-size="15" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">兜底保障：分布式校准与生命周期清理</text>
+  <text x="820" y="414" fill="#e2e8f0" font-size="12.5" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">• UploadReconciliationJob (每10分钟巡检)</text>
+  <text x="832" y="436" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">若 MinIO 合成成功但更新 DB 宕机卡在 status=5：</text>
+  <text x="832" y="456" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">Redisson 选主锁单节点扫描 → 复核完整 MD5 →</text>
+  <text x="832" y="476" fill="#34d399" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">自动转正归档补齐 UPLOADED，实现最终一致性！</text>
+  <text x="820" y="506" fill="#e2e8f0" font-size="12.5" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">• 双重僵尸碎片自动回收 (防存储泄漏)</text>
+  <text x="832" y="528" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">Redis Set 24h TTL 自动过期 + MinIO Bucket</text>
+  <text x="832" y="548" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">Lifecycle 规则满 1 天自动物理删除孤儿文件。</text>
+
+  <line x1="760" y1="322" x2="260" y2="354" stroke="#34d399" stroke-width="2" marker-end="url(#uArrG)"/>
+  <line x1="880" y1="322" x2="602" y2="354" stroke="#f87171" stroke-width="2" marker-end="url(#uArrR)"/>
+</svg>

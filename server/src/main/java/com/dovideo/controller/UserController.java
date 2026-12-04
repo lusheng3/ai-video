@@ -1,5 +1,6 @@
 package com.dovideo.controller;
 
+import com.dovideo.annotation.RateLimit;
 import com.dovideo.common.Result;
 import com.dovideo.dto.AuthRequest;
 import com.dovideo.dto.AuthResponse;
@@ -26,11 +27,13 @@ public class UserController {
 
     private final AuthService authService;
 
+    @RateLimit(rate = 2.0, capacity = 8)
     @PostMapping("/register")
     public Result<AuthResponse> register(@Valid @RequestBody AuthRequest request) {
         return Result.ok(authService.register(request));
     }
 
+    @RateLimit(rate = 3.0, capacity = 10)
     @PostMapping("/login")
     public Result<AuthResponse> login(@Valid @RequestBody AuthRequest request) {
         return Result.ok(authService.login(request));

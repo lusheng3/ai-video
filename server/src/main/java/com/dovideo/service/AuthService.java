@@ -2,6 +2,7 @@ package com.dovideo.service;
 
 import com.alibaba.fastjson2.JSON;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.dovideo.common.ErrorCode;
 import com.dovideo.dto.AuthRequest;
 import com.dovideo.dto.AuthResponse;
@@ -94,9 +95,15 @@ public class AuthService {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "用户名或密码错误");
         }
         if (!user.getPasswordHash().startsWith(PASSWORD_PREFIX + "$")) {
-            user.setPasswordHash(hashPassword(request.getPassword()));
-            user.setUpdateTime(LocalDateTime.now());
-            userInfoMapper.updateById(user);
+            String upgradedHash = hashPassword(request.getPassword());
+            String oldHash = user.getPasswordHash();
+            // 仅定向更新 password_hash，不触发全字段 updateById，防止覆盖并发后台升级的 VIP 权限
+            userInfoMapper.update(null, new UpdateWrapper<UserInfo>()
+                    .eq("id", user.getId())
+                    .eq("password_hash", oldHash)
+                    .set("password_hash", upgradedHash)
+                    .set("update_time", LocalDateTime.now()));
+            user.setPasswordHash(upgradedHash);
         }
         return issueSessionToken(user);
     }

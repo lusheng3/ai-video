@@ -23,4 +23,6 @@ public class AnalysisTaskMessage implements Serializable {
     private String minioPath;
     private String userGoal;
     private String goalDigest;
+    /** 本次提交抢占活动锁的唯一持有令牌（用于消费者与死信队列原子校验释放，防止旧消息误删新锁） */
+    private String ownerToken;
 }

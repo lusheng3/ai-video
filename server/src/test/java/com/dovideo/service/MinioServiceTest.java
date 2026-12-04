@@ -55,9 +55,24 @@ class MinioServiceTest {
 
         SetBucketLifecycleArgs captured = lifecycleCaptor.getValue();
         assertEquals("dovideo-private", captured.bucket());
-        assertEquals(1, captured.config().rules().size());
+        assertEquals(2, captured.config().rules().size());
         assertEquals("temp_chunks/", captured.config().rules().get(0).filter().prefix());
         assertEquals(1, captured.config().rules().get(0).expiration().days());
+        assertEquals("staging/", captured.config().rules().get(1).filter().prefix());
+        assertEquals(1, captured.config().rules().get(1).expiration().days());
+    }
+
+    @Test
+    void shouldComposeUserIsolatedChunksIntoTaskStagingObject() throws Exception {
+        String fileMd5 = "d41d8cd98f00b204e9800998ecf8427e";
+        String stagingKey = minioService.composeChunksToStaging(1001L, fileMd5, 2, 88L, "course.mp4");
+
+        assertEquals("staging/88/course.mp4", stagingKey);
+        ArgumentCaptor<ComposeObjectArgs> composeCaptor = ArgumentCaptor.forClass(ComposeObjectArgs.class);
+        verify(minioClient).composeObject(composeCaptor.capture());
+        ComposeObjectArgs args = composeCaptor.getValue();
+        assertEquals("temp_chunks/1001/" + fileMd5 + "/0", args.sources().get(0).object());
+        assertEquals("temp_chunks/1001/" + fileMd5 + "/1", args.sources().get(1).object());
     }
 
     @Test
@@ -99,5 +114,17 @@ class MinioServiceTest {
         String md5 = service.calculateObjectMd5(objectKey);
 
         assertEquals("5d41402abc4b2a76b9719d911017c592", md5);
+    }
+
+    @Test
+    void shouldSanitizePathTraversalControlCharsAndOverlongFileNames() {
+        assertEquals("staging/88/video.mp4", minioService.stagingObjectKey(88L, ".."));
+        assertEquals("staging/88/video.mp4", minioService.stagingObjectKey(88L, "."));
+        assertEquals("staging/88/passwd", minioService.stagingObjectKey(88L, "../../etc/passwd"));
+        assertEquals("videos/md5/bad_name_.mp4", minioService.videoObjectKey("md5", "dir\\bad\u0000name?.mp4"));
+        String overlong = "a".repeat(200) + ".mp4";
+        String key = minioService.videoObjectKey("md5", overlong);
+        assertTrue(key.endsWith(".mp4"));
+        assertTrue(key.length() < 180);
     }
 }

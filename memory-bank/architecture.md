@@ -14,7 +14,8 @@ DOVideo-AI-v2/
 │   └── broker.conf                   # RocketMQ Broker 配置文件（含 18 级延迟消息与刷盘说明）
 ├── memory-bank/                      # 项目长期记忆真源（Source of Truth）
 ├── docs/
-│   └── api-contract.md               # 前后端接口契约（请求/响应/错误码/状态机）
+│   ├── api-contract.md               # 前后端接口契约（请求/响应/错误码/状态机）
+│   └── images/                       # 系统架构全景图、工作台界面预览图与四层幂等压测看板 (SVG)
 ├── client/                           # Vue 3 + Vite 可视化工作台
 │   ├── package.json
 │   ├── vite.config.js                # /api 代理到 http://127.0.0.1:8080

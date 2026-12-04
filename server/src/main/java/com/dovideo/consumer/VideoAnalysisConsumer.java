@@ -30,6 +30,7 @@ import org.redisson.api.RedissonClient;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 @Slf4j
@@ -61,6 +62,21 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMessa
         String videoMd5 = msg.getVideoMd5();
         String goal = AnalysisTaskKeys.normalizeGoal(msg.getUserGoal());
         String goalDigest = AnalysisTaskKeys.goalDigest(goal);
+        String ownerOrGoal = (msg.getOwnerToken() != null && !msg.getOwnerToken().isBlank())
+                ? msg.getOwnerToken()
+                : goalDigest;
+
+        // 前置过期目标拦截：若任务已被删除或用户已切换至新目标，直接丢弃旧消息，不争抢锁也不污染新目标状态
+        VideoTaskRecord initialCheck = taskRecordMapper.selectById(taskId);
+        if (initialCheck == null) {
+            log.warn("video_analysis_task_not_found taskId={}", taskId);
+            return;
+        }
+        if (initialCheck.getGoalDigest() != null && !goalDigest.equals(initialCheck.getGoalDigest())) {
+            log.info("video_analysis_stale_goal_discarded taskId={} messageGoal={} currentGoal={}",
+                    taskId, goalDigest, initialCheck.getGoalDigest());
+            return;
+        }
 
         RLock analysisLock = redissonClient.getLock(
                 AnalysisTaskKeys.analysisLock(videoMd5, goalDigest));
@@ -77,7 +93,7 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMessa
             metrics.recordWait("analysis", System.currentTimeMillis() - lockStarted);
             if (!analysisAcquired) {
                 metrics.lock("wait_failed");
-                if (reuseAvailableResult(taskId, goal, goalDigest)) {
+                if (reuseAvailableResultSafely(taskId, goal, goalDigest, ownerOrGoal)) {
                     metricResult = "reused";
                     return;
                 }
@@ -86,19 +102,13 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMessa
             metrics.lock("acquired");
 
             VideoTaskRecord task = taskRecordMapper.selectById(taskId);
-            if (task == null) {
-                log.warn("video_analysis_task_not_found taskId={}", taskId);
-                return;
-            }
-            if (task.getGoalDigest() != null && !goalDigest.equals(task.getGoalDigest())) {
-                log.info("video_analysis_stale_goal_discarded taskId={} messageGoal={} currentGoal={}",
-                        taskId, goalDigest, task.getGoalDigest());
+            if (task == null || isStaleGoal(task, goalDigest)) {
                 return;
             }
             task.setUserGoal(goal);
             task.setGoalDigest(goalDigest);
 
-            if (reuseAvailableResult(taskId, goal, goalDigest)) {
+            if (reuseAvailableResultSafely(taskId, goal, goalDigest, ownerOrGoal)) {
                 metricResult = "reused";
                 return;
             }
@@ -114,9 +124,26 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMessa
                 }
             }
 
+            // 等待 contentLock 后通过 CAS 推进为 PROCESSING，避免用等待前的陈旧实体覆盖期间变更的记录
+            int moved = taskRecordMapper.update(null, new UpdateWrapper<VideoTaskRecord>()
+                    .eq("id", taskId)
+                    .in("status", List.of(
+                            TaskStatusEnum.UPLOADED.getCode(),
+                            TaskStatusEnum.QUEUED.getCode(),
+                            TaskStatusEnum.PROCESSING.getCode()))
+                    .and(w -> w.isNull("goal_digest").or().eq("goal_digest", goalDigest))
+                    .set("status", TaskStatusEnum.PROCESSING.getCode())
+                    .set("user_goal", goal)
+                    .set("goal_digest", goalDigest)
+                    .set("update_time", LocalDateTime.now()));
+            if (moved == 0) {
+                VideoTaskRecord latest = taskRecordMapper.selectById(taskId);
+                if (latest == null || isStaleGoal(latest, goalDigest)
+                        || latest.getStatus() == TaskStatusEnum.SUCCESS.getCode()) {
+                    return;
+                }
+            }
             task.setStatus(TaskStatusEnum.PROCESSING.getCode());
-            task.setUpdateTime(LocalDateTime.now());
-            taskRecordMapper.updateById(task);
             stateService.markProcessing(taskId);
             taskEventService.publishStage(
                     taskId, AnalysisStageEnum.CONSUMING, "消费者已接手，正在准备视频解析", 5);
@@ -129,10 +156,12 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMessa
                         taskId, AnalysisStageEnum.AUDIO_EXTRACTING,
                         "正在下载视频并提取音频", 10);
                 transcript = audioExtractionService.transcribeFromMinio(
+                        videoMd5,
                         msg.getMinioPath(),
                         (stage, message, progress) ->
                                 taskEventService.publishStage(taskId, stage, message, progress));
                 resultWriter.saveTranscriptionIfAbsent(task, transcript);
+                stateService.clearAsrSegmentCheckpoint(videoMd5);
             } else {
                 taskEventService.publishStage(
                         taskId, AnalysisStageEnum.ASR, "复用同内容逐字稿，跳过 ASR", 70);
@@ -143,25 +172,41 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMessa
                 contentAcquired = false;
             }
 
-            taskEventService.publishStage(
-                    taskId, AnalysisStageEnum.LLM, "正在生成目标对应的结构化总结", 78);
-            SummaryResult summary = audioExtractionService.analyzeTranscript(transcript, goal);
+            SummaryResult summary = stateService.readSummaryCheckpoint(videoMd5, goalDigest);
+            if (summary == null) {
+                taskEventService.publishStage(
+                        taskId, AnalysisStageEnum.LLM, "正在生成目标对应的结构化总结", 78);
+                summary = audioExtractionService.analyzeTranscript(transcript, goal);
+                stateService.saveSummaryCheckpoint(videoMd5, goalDigest, summary);
+            } else {
+                log.info("video_analysis_summary_checkpoint_restored taskId={} videoMd5={} goalDigest={}",
+                        taskId, videoMd5, goalDigest);
+                taskEventService.publishStage(
+                        taskId, AnalysisStageEnum.LLM, "命中阶段级 Checkpoint，直接恢复大模型结果", 88);
+            }
             taskEventService.publishStage(
                     taskId, AnalysisStageEnum.PERSISTING, "正在保存分析结果", 92);
             resultWriter.persist(task, transcript, summary);
-            resultWriter.cacheSuccess(task);
+            stateService.clearSummaryCheckpoint(videoMd5, goalDigest);
+            resultWriter.cacheSuccess(task, ownerOrGoal);
             metricResult = "completed";
             metrics.result("completed");
             taskEventService.publishStage(taskId, AnalysisStageEnum.COMPLETED, "分析完成", 100);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            retrying = true;
-            stateService.markRetrying(taskId);
-            stateService.refreshActive(taskId);
+            if (isCurrentGoalStillActive(taskId, goalDigest)) {
+                retrying = true;
+                stateService.markRetrying(taskId);
+                stateService.refreshActiveIfOwned(taskId, ownerOrGoal);
+            }
             throw new IllegalStateException("等待分布式锁时被中断", ex);
         } catch (Exception ex) {
+            if (!isCurrentGoalStillActive(taskId, goalDigest)) {
+                log.info("video_analysis_error_ignored_for_stale_goal taskId={} goalDigest={}", taskId, goalDigest);
+                return;
+            }
             if (isPermanentAiFailure(ex)) {
-                markPermanentFailure(taskId, videoMd5, goal, goalDigest, ex.getMessage());
+                markPermanentFailure(taskId, videoMd5, goal, goalDigest, ex);
                 metricResult = "failed";
                 metrics.result("failed");
                 log.error("video_analysis_permanent_failure taskId={} videoMd5={}", taskId, videoMd5, ex);
@@ -169,7 +214,7 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMessa
             }
             retrying = true;
             stateService.markRetrying(taskId);
-            stateService.refreshActive(taskId);
+            stateService.refreshActiveIfOwned(taskId, ownerOrGoal);
             taskEventService.publishStage(
                     taskId, AnalysisStageEnum.RETRYING,
                     "本次执行失败，正在等待消息队列自动重试", 0);
@@ -178,7 +223,7 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMessa
             throw new IllegalStateException("视频分析消费失败，交由 RocketMQ 重试", ex);
         } finally {
             if (!retrying) {
-                releaseOwnedActive(taskId, goalDigest);
+                stateService.releaseActiveIfOwned(taskId, ownerOrGoal);
             }
             metrics.stopProcessingTimer(processingTimer, metricResult);
             if (contentAcquired && contentLock.isHeldByCurrentThread()) {
@@ -200,12 +245,25 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMessa
         return true;
     }
 
-    private boolean reuseAvailableResult(Long taskId, String goal, String goalDigest) {
-        VideoTaskRecord task = taskRecordMapper.selectById(taskId);
-        if (task == null) {
+    private boolean isStaleGoal(VideoTaskRecord task, String goalDigest) {
+        return task.getGoalDigest() != null && !goalDigest.equals(task.getGoalDigest());
+    }
+
+    private boolean isCurrentGoalStillActive(Long taskId, String goalDigest) {
+        VideoTaskRecord current = taskRecordMapper.selectById(taskId);
+        if (current == null) {
             return false;
         }
-        if (task.getGoalDigest() != null && !goalDigest.equals(task.getGoalDigest())) {
+        if (current.getStatus() != null && current.getStatus() == TaskStatusEnum.SUCCESS.getCode()
+                && goalDigest.equals(current.getGoalDigest())) {
+            return false;
+        }
+        return !isStaleGoal(current, goalDigest);
+    }
+
+    private boolean reuseAvailableResultSafely(Long taskId, String goal, String goalDigest, String ownerOrGoal) {
+        VideoTaskRecord task = taskRecordMapper.selectById(taskId);
+        if (task == null || isStaleGoal(task, goalDigest)) {
             return false;
         }
         AiSummaryResult summary = findSummary(task.getVideoMd5(), goalDigest);
@@ -214,12 +272,14 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMessa
         }
         task.setUserGoal(goal);
         task.setGoalDigest(goalDigest);
-        resultWriter.markTaskSuccess(task);
-        resultWriter.cacheSuccess(task);
-        metrics.result("reused");
-        taskEventService.publishStage(
-                taskId, AnalysisStageEnum.REUSED, "命中同视频同目标结果，直接复用", 100);
-        return true;
+        if (resultWriter.markTaskSuccess(task)) {
+            resultWriter.cacheSuccess(task, ownerOrGoal);
+            metrics.result("reused");
+            taskEventService.publishStage(
+                    taskId, AnalysisStageEnum.REUSED, "命中同视频同目标结果，直接复用", 100);
+            return true;
+        }
+        return false;
     }
 
     private VideoTranscription findTranscription(String videoMd5) {
@@ -251,35 +311,59 @@ public class VideoAnalysisConsumer implements RocketMQListener<AnalysisTaskMessa
         return error instanceof IllegalArgumentException;
     }
 
+    /**
+     * 对外返回脱敏后的可读错误说明，避免将上游网关响应体中的敏感凭证或内部地址暴露给终端用户
+     */
+    static String sanitizeUserFacingAiError(Throwable error) {
+        Throwable current = error;
+        for (int depth = 0; current != null && depth < 10; depth++) {
+            if (current instanceof AiClientException aiError) {
+                Integer code = aiError.getHttpStatus();
+                if (code != null && (code == 401 || code == 403)) {
+                    return "AI 服务调用失败：第三方接口鉴权未通过或配额受限（HTTP " + code + "）";
+                }
+                if (code != null && code == 402) {
+                    return "AI 服务调用失败：第三方模型账户余额不足（HTTP 402）";
+                }
+                if (code != null && code == 400) {
+                    return "AI 服务调用失败：请求参数或模型配置不受支持（HTTP 400）";
+                }
+                return "AI 服务调用失败，请检查模型配置后重试";
+            }
+            if (current.getCause() == current) {
+                break;
+            }
+            current = current.getCause();
+        }
+        return "AI 服务参数校验未通过，请调整输入后重试";
+    }
+
     private void markPermanentFailure(Long taskId,
                                       String videoMd5,
                                       String goal,
                                       String goalDigest,
-                                      String reason) {
-        String message = "AI 服务调用失败：" + (reason == null ? "未知错误" : reason);
-        if (message.length() > 480) {
-            message = message.substring(0, 480);
-        }
+                                      Throwable error) {
+        String message = sanitizeUserFacingAiError(error);
         try {
-            taskRecordMapper.update(null, new UpdateWrapper<VideoTaskRecord>()
+            int updated = taskRecordMapper.update(null, new UpdateWrapper<VideoTaskRecord>()
                     .eq("id", taskId)
+                    .in("status", List.of(
+                            TaskStatusEnum.UPLOADED.getCode(),
+                            TaskStatusEnum.QUEUED.getCode(),
+                            TaskStatusEnum.PROCESSING.getCode()))
+                    .and(w -> w.isNull("goal_digest").or().eq("goal_digest", goalDigest))
                     .set("status", TaskStatusEnum.FAILED.getCode())
                     .set("user_goal", goal)
                     .set("goal_digest", goalDigest)
                     .set("error_msg", message)
                     .set("update_time", LocalDateTime.now()));
-            stateService.markFailed(taskId, message);
-            taskEventService.publishStage(
-                    taskId, AnalysisStageEnum.FAILED, message, 0, message);
+            if (updated > 0) {
+                stateService.markFailed(taskId, goalDigest, message);
+                taskEventService.publishStage(
+                        taskId, AnalysisStageEnum.FAILED, message, 0, message);
+            }
         } catch (RuntimeException ex) {
             log.warn("video_analysis_permanent_failure_mark_failed_error taskId={}", taskId, ex);
-        }
-    }
-
-    private void releaseOwnedActive(Long taskId, String goalDigest) {
-        String activeGoal = stateService.activeGoalDigest(taskId);
-        if (activeGoal == null || goalDigest.equals(activeGoal)) {
-            stateService.releaseActive(taskId);
         }
     }
 }

@@ -8,10 +8,23 @@ const emit = defineEmits(['close'])
 
 <template>
   <div v-if="detail" class="card">
-    <div class="row" style="justify-content: space-between; margin-bottom: 14px">
-      <h2>分析结果 · taskId={{ detail.taskId }}</h2>
+    <div class="row" style="justify-content: space-between; margin-bottom: 10px">
+      <div class="row">
+        <h2>分析结果 · taskId={{ detail.taskId }}</h2>
+        <span
+          v-if="detail.summary?.tokenCost"
+          class="badge badge-3"
+          style="font-family: Consolas, monospace"
+        >
+          tokens: {{ detail.summary.tokenCost }}
+        </span>
+      </div>
       <button class="btn btn-ghost" @click="emit('close')">关闭</button>
     </div>
+
+    <p v-if="detail.userGoal" style="color: #6ea8ff; font-size: 13px; margin: 0 0 14px">
+      分析目标：{{ detail.userGoal }}
+    </p>
 
     <div v-if="detail.status !== 3" class="muted">
       {{ detail.message || '任务尚未完成' }}

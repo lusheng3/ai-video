@@ -63,4 +63,14 @@ class ExponentialBackoffRetryTest {
         assertEquals(3, attempts.get());
         assertEquals(List.of(1000L, 2000L), sleeps);
     }
+
+    @Test
+    void shouldConfigureFourTotalAttemptsWhenMaxRetriesIsThreeInAppProperties() {
+        com.dovideo.config.AppProperties props = new com.dovideo.config.AppProperties();
+        props.getAi().setMaxRetries(3);
+        ExponentialBackoffRetry retry = new ExponentialBackoffRetry(props);
+
+        // 首次调用 + 3 次退避重试（1s -> 2s -> 4s）= 共 4 次尝试
+        assertEquals(4, retry.getMaxAttempts());
+    }
 }

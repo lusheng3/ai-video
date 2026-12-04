@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500">
+  <defs>
+    <linearGradient id="rBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b0f17"/>
+      <stop offset="100%" stop-color="#141b28"/>
+    </linearGradient>
+    <marker id="rArrB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
+    </marker>
+    <marker id="rArrG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <marker id="rArrA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="500" rx="16" fill="url(#rBg)" stroke="#263145" stroke-width="2"/>
+  <text x="38" y="44" fill="#f0f4f8" font-size="21" font-weight="700" font-family="system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif">Redis Hash + Lua 单点时钟惰性令牌桶 &amp; 本地内存降级架构</text>
+  <text x="38" y="68" fill="#8b94a7" font-size="13" font-family="system-ui, 'PingFang SC', sans-serif">兼顾突发流量吸收与平均速率控制，消除多实例 NTP 时钟偏移，并在 Redis 故障时自动无缝切换进程内限流保护</text>
+
+  <!-- Step 1: AOP Entry & Tiered Quota -->
+  <rect x="38" y="96" width="286" height="368" rx="12" fill="#161e2e" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="56" y="126" fill="#60a5fa" font-size="15" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">1. @RateLimit AOP 分级配额路由</text>
+
+  <rect x="56" y="146" width="250" height="84" rx="8" fill="#1e293b"/>
+  <text x="70" y="170" fill="#e2e8f0" font-size="13" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">普通用户 (account_type = 0)</text>
+  <text x="70" y="194" fill="#94a3b8" font-size="12" font-family="Consolas, monospace">rate = 1.0 req/s</text>
+  <text x="70" y="214" fill="#94a3b8" font-size="12" font-family="Consolas, monospace">capacity = 5 tokens</text>
+
+  <rect x="56" y="244" width="250" height="88" rx="8" fill="#1a2e26" stroke="#10b981"/>
+  <text x="70" y="268" fill="#34d399" font-size="13" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">VIP 付费用户 (account_type = 1)</text>
+  <text x="70" y="292" fill="#a7f3d0" font-size="12" font-family="Consolas, monospace">rate = 5.0 req/s (5x 倍率)</text>
+  <text x="70" y="314" fill="#a7f3d0" font-size="12" font-family="Consolas, monospace">capacity = 20 tokens (4x 突发)</text>
+
+  <rect x="56" y="348" width="250" height="96" rx="8" fill="#1e293b"/>
+  <text x="70" y="372" fill="#cbd5e1" font-size="12" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">为什么选令牌桶而非固定窗口/漏桶？</text>
+  <text x="70" y="394" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• 无固定窗口边界 2 倍流量刺穿隐患</text>
+  <text x="70" y="414" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• 允许空闲攒票瞬间响应正常突发请求</text>
+  <text x="70" y="432" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• 惰性计算免后台定时放票线程开销</text>
+
+  <line x1="324" y1="220" x2="366" y2="220" stroke="#60a5fa" stroke-width="2" marker-end="url(#rArrB)"/>
+  <line x1="324" y1="360" x2="366" y2="390" stroke="#fbbf24" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#rArrA)"/>
+
+  <!-- Step 2: Redis Lua Atomic Execution -->
+  <rect x="370" y="96" width="468" height="236" rx="12" fill="#161e2e" stroke="#10b981" stroke-width="1.5"/>
+  <text x="390" y="126" fill="#34d399" font-size="15" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">2. 主路径：Redis Hash + Lua 原子脚本</text>
+  <text x="390" y="150" fill="#6ee7ff" font-size="11.5" font-family="Consolas, monospace">KEYS[1] = rate_limiter:{api}:{uidOrIp}  (Hash: tokens, last_time)</text>
+
+  <rect x="390" y="164" width="428" height="150" rx="8" fill="#0f1520" stroke="#2d3b4e"/>
+  <text x="406" y="188" fill="#fbbf24" font-size="11.5" font-family="Consolas, monospace">-- 1. 读取 Redis 单点微秒时钟，消除多节点 NTP 时钟偏移</text>
+  <text x="406" y="208" fill="#e2e8f0" font-size="11.5" font-family="Consolas, monospace">local t = redis.call('TIME')  -- {sec, microsec}</text>
+  <text x="406" y="228" fill="#fbbf24" font-size="11.5" font-family="Consolas, monospace">-- 2. 惰性补充令牌并截断至桶上限 capacity</text>
+  <text x="406" y="248" fill="#e2e8f0" font-size="11.5" font-family="Consolas, monospace">tokens = math.min(cap, tokens + deltaMs/1000 * rate)</text>
+  <text x="406" y="268" fill="#fbbf24" font-size="11.5" font-family="Consolas, monospace">-- 3. 原子判断扣减 + HSET &amp; EXPIRE 60s 回收空闲冷 Key</text>
+  <text x="406" y="290" fill="#34d399" font-size="11.5" font-family="Consolas, monospace">if tokens &gt;= 1 then HSET &amp; EXPIRE 60; return 1 end</text>
+
+  <!-- Step 2 Fallback: Local Token Bucket -->
+  <rect x="370" y="350" width="468" height="114" rx="12" fill="#261f14" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="390" y="378" fill="#fbbf24" font-size="14" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">3. 容灾降级：Redis 异常 → 自动切换本地令牌桶</text>
+  <text x="390" y="404" fill="#fde68a" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• 捕获 Redis 异常，无缝降级 ConcurrentHashMap&lt;Key, LocalBucket&gt;</text>
+  <text x="390" y="426" fill="#fde68a" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• 惰性补票 + 4096 桶上限过期淘汰，杜绝降级态 JVM 内存膨胀</text>
+  <text x="390" y="448" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• 避免限流故障拖垮业务，同时继续守住下游付费大模型预算底线</text>
+
+  <line x1="838" y1="214" x2="880" y2="214" stroke="#34d399" stroke-width="2" marker-end="url(#rArrG)"/>
+  <line x1="838" y1="406" x2="880" y2="336" stroke="#fbbf24" stroke-width="2" marker-end="url(#rArrA)"/>
+
+  <!-- Step 3: Decision & Observability -->
+  <rect x="884" y="96" width="278" height="368" rx="12" fill="#161e2e" stroke="#475569" stroke-width="1.5"/>
+  <text x="904" y="126" fill="#e2e8f0" font-size="15" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">4. 决策响应与监控埋点</text>
+
+  <rect x="904" y="150" width="238" height="126" rx="10" fill="#132620" stroke="#10b981"/>
+  <text x="920" y="178" fill="#34d399" font-size="14" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">✓ 获取成功 (return 1)</text>
+  <text x="920" y="204" fill="#cbd5e1" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">放行进入 Controller 主逻辑：</text>
+  <text x="920" y="226" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">执行 SET NX 活动锁抢占与</text>
+  <text x="920" y="246" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">RocketMQ 异步消息投递</text>
+
+  <rect x="904" y="296" width="238" height="146" rx="10" fill="#2a161b" stroke="#ef4444"/>
+  <text x="920" y="324" fill="#f87171" font-size="14" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">✗ 令牌不足 (return 0)</text>
+  <text x="920" y="350" fill="#fecaca" font-size="12" font-family="Consolas, monospace">HTTP 429 Too Many Requests</text>
+  <text x="920" y="374" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">前端友好提示“请求过多请稍后”</text>
+  <text x="920" y="400" fill="#fbbf24" font-size="11.5" font-family="Consolas, monospace">dovideo_rate_limited_total++</text>
+  <text x="920" y="422" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">Prometheus 实时告警恶意刷量</text>
+</svg>

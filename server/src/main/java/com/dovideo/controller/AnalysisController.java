@@ -40,7 +40,7 @@ public class AnalysisController {
     private final AnalysisService analysisService;
     private final TaskEventService taskEventService;
 
-    @RateLimit(rate = 1.0, capacity = 5)
+    @RateLimit
     @PostMapping("/submit")
     public ResponseEntity<Result<AnalysisSubmitResponse>> submit(
             @Valid @RequestBody AnalysisSubmitRequest request,

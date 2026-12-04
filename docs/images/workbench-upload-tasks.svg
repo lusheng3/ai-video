@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 660" width="1160" height="660">
+  <defs>
+    <linearGradient id="progGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#4f8cff"/>
+      <stop offset="100%" stop-color="#6ee7ff"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Browser Window Frame -->
+  <rect width="1160" height="660" rx="14" fill="#0f1115" stroke="#2a303c" stroke-width="2"/>
+  <rect width="1160" height="42" rx="14" fill="#171a21"/>
+  <rect y="28" width="1160" height="14" fill="#171a21"/>
+  <line x1="0" y1="42" x2="1160" y2="42" stroke="#2a303c" stroke-width="1"/>
+
+  <!-- Traffic Lights & URL Bar -->
+  <circle cx="24" cy="21" r="6" fill="#ff5f56"/>
+  <circle cx="44" cy="21" r="6" fill="#ffbd2e"/>
+  <circle cx="64" cy="21" r="6" fill="#27c93f"/>
+  <rect x="96" y="9" width="510" height="24" rx="6" fill="#0f1115" stroke="#2a303c"/>
+  <text x="112" y="25" fill="#8b94a7" font-size="12" font-family="Consolas, monospace">http://127.0.0.1:5173/  ·  SSE Connected (dovideo:task-events)</text>
+
+  <!-- App Header -->
+  <text x="44" y="86" fill="#e6e9ef" font-size="24" font-weight="700" font-family="system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif">DoVideo AI · 长视频解析工作台</text>
+  <text x="44" y="110" fill="#8b94a7" font-size="13" font-family="system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif">分片断点续传 · Staging 校验归档 · RocketMQ 异步削峰 · SSE 实时流 / 轮询降级 · 阶段级 Checkpoint</text>
+
+  <!-- User Session Badges -->
+  <text x="908" y="92" fill="#8b94a7" font-size="13" font-family="system-ui, 'PingFang SC', sans-serif">demo_vip</text>
+  <rect x="982" y="75" width="52" height="24" rx="12" fill="#1c3a2a"/>
+  <text x="996" y="91" fill="#2ecc71" font-size="12" font-weight="700" font-family="system-ui, sans-serif">VIP</text>
+  <rect x="1046" y="72" width="68" height="30" rx="8" fill="transparent" stroke="#2a303c"/>
+  <text x="1066" y="91" fill="#e6e9ef" font-size="13" font-family="system-ui, 'PingFang SC', sans-serif">退出</text>
+
+  <!-- Card 1: Upload Panel -->
+  <rect x="44" y="132" width="1072" height="196" rx="14" fill="#171a21" stroke="#2a303c"/>
+  <text x="68" y="166" fill="#e6e9ef" font-size="18" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">分片上传（5MB / 片，3 并发，失败自动重试）</text>
+
+  <rect x="68" y="182" width="380" height="36" rx="9" fill="#1e232c" stroke="#2a303c"/>
+  <text x="84" y="205" fill="#e6e9ef" font-size="13" font-family="system-ui, 'PingFang SC', sans-serif">选择文件：分布式系统一致性与RocketMQ实战.mp4</text>
+  <rect x="462" y="182" width="142" height="36" rx="9" fill="#4f8cff" opacity="0.65"/>
+  <text x="492" y="205" fill="#ffffff" font-size="13" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">正在上传...</text>
+
+  <text x="68" y="242" fill="#8b94a7" font-size="13" font-family="system-ui, 'PingFang SC', sans-serif">已选择：分布式系统一致性与RocketMQ实战.mp4（851.00 MB，共 171 片 · Web Worker 增量 MD5 校验通过）</text>
+
+  <!-- Progress Bar -->
+  <rect x="68" y="258" width="1024" height="10" rx="5" fill="#1e232c"/>
+  <rect x="68" y="258" width="768" height="10" rx="5" fill="url(#progGrad)"/>
+  <text x="68" y="288" fill="#8b94a7" font-size="13" font-family="system-ui, 'PingFang SC', sans-serif">断点续传补传中：正在上传分片 129 / 171（单片 64KB 流式 MD5 校验 → 用户隔离 temp_chunks/1001/）</text>
+  <text x="68" y="310" fill="#6ee7ff" font-size="12.5" font-family="Consolas, monospace">已确认分片：128 / 171 (75%)   |   VIP 令牌桶配额：5.0 req/s (Capacity 20)</text>
+
+  <!-- Card 2: My Video Tasks -->
+  <rect x="44" y="346" width="1072" height="288" rx="14" fill="#171a21" stroke="#2a303c"/>
+  <text x="68" y="380" fill="#e6e9ef" font-size="18" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">我的视频任务</text>
+  <rect x="1002" y="358" width="90" height="32" rx="8" fill="transparent" stroke="#2a303c"/>
+  <text x="1020" y="379" fill="#e6e9ef" font-size="13" font-family="system-ui, 'PingFang SC', sans-serif">刷新列表</text>
+
+  <!-- Task Item 1 (Processing via SSE) -->
+  <rect x="68" y="400" width="1024" height="104" rx="12" fill="#1e232c" stroke="#2a303c"/>
+  <text x="88" y="428" fill="#e6e9ef" font-size="15" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">操作系统虚拟内存与缺页中断专题讲座.mp4</text>
+  <rect x="412" y="412" width="58" height="22" rx="11" fill="#1f3350"/>
+  <text x="423" y="427" fill="#6ea8ff" font-size="12" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">处理中</text>
+  <text x="88" y="450" fill="#8b94a7" font-size="12" font-family="Consolas, monospace">taskId=109 · 612.40 MB · 123 片 · md5=91bc47e0f2304a119b6d8877c05e12fa</text>
+  <text x="88" y="472" fill="#9fb0cc" font-size="13" font-family="system-ui, 'PingFang SC', sans-serif">SSE 实时推送：命中分段 Checkpoint，正在转写第 9/14 段音频（64%）</text>
+  <rect x="88" y="482" width="340" height="8" rx="4" fill="#141820"/>
+  <rect x="88" y="482" width="218" height="8" rx="4" fill="url(#progGrad)"/>
+  <rect x="942" y="434" width="128" height="34" rx="8" fill="#2b3242"/>
+  <text x="962" y="456" fill="#9fb0cc" font-size="12.5" font-family="system-ui, 'PingFang SC', sans-serif">SSE 订阅监听中</text>
+
+  <!-- Task Item 2 (Completed) -->
+  <rect x="68" y="516" width="1024" height="96" rx="12" fill="#1e232c" stroke="#2a303c"/>
+  <text x="88" y="544" fill="#e6e9ef" font-size="15" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">JVM运行时数据区与垃圾回收深度解析_1080p.mp4</text>
+  <rect x="458" y="528" width="58" height="22" rx="11" fill="#1c3a2a"/>
+  <text x="469" y="543" fill="#2ecc71" font-size="12" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">已完成</text>
+  <rect x="526" y="528" width="116" height="22" rx="11" fill="#1c3a2a"/>
+  <text x="538" y="543" fill="#2ecc71" font-size="11.5" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">⚡ 秒传校验就绪</text>
+  <text x="88" y="568" fill="#8b94a7" font-size="12" font-family="Consolas, monospace">taskId=108 · 522.00 MB · 105 片 · md5=385a9f0c41e27b890cd612f3a844e921</text>
+  <text x="88" y="590" fill="#8b94a7" font-size="12.5" font-family="system-ui, 'PingFang SC', sans-serif">当前分析目标：提炼期末核心考点与内存区域职责对比（支持切换目标免重跑 ASR）</text>
+
+  <rect x="854" y="546" width="104" height="36" rx="9" fill="#4f8cff"/>
+  <text x="878" y="569" fill="#ffffff" font-size="13" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">重新分析</text>
+  <rect x="970" y="546" width="100" height="36" rx="9" fill="transparent" stroke="#2a303c"/>
+  <text x="994" y="569" fill="#e6e9ef" font-size="13" font-family="system-ui, 'PingFang SC', sans-serif">查看结果</text>
+</svg>

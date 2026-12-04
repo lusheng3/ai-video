@@ -25,6 +25,7 @@ public class AppProperties {
         private String bucketName = "dovideo-private";
         private int presignExpiryMinutes = 5;
         private String tempChunkPrefix = "temp_chunks/";
+        private String stagingPrefix = "staging/";
         private String videoPrefix = "videos/";
         private int lifecycleExpireDays = 1;
     }
@@ -33,8 +34,12 @@ public class AppProperties {
     public static class UploadProps {
         /** 默认分片大小 5MB（匹配 MinIO composeObject 非末片最小 5MB 限制） */
         private long chunkSizeBytes = 5L * 1024 * 1024;
+        /** 是否强制校验非末片最小体积（生产环境开启拦截 <5MB 异常切片，单测小字节流默认兼容） */
+        private boolean enforceMinChunkSize = false;
         /** Redis 分片进度 Set 的过期时间（小时） */
         private int redisTtlHours = 24;
+        /** 后台校准合并中断任务的间隔毫秒数 */
+        private long reconcileIntervalMs = 600000L;
     }
 
     @Data

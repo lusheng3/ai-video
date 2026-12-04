@@ -56,7 +56,13 @@ public class TaskEventService implements MessageListener {
         SseEmitter emitter = new SseEmitter(STREAM_TIMEOUT_MS);
         Subscription subscription = new Subscription(emitter);
         emitter.onCompletion(() -> remove(taskId, subscription));
-        emitter.onTimeout(() -> remove(taskId, subscription));
+        emitter.onTimeout(() -> {
+            remove(taskId, subscription);
+            try {
+                emitter.complete();
+            } catch (RuntimeException ignored) {
+            }
+        });
         emitter.onError(error -> remove(taskId, subscription));
 
         subscribers.compute(taskId, (ignored, current) -> {
@@ -69,7 +75,6 @@ public class TaskEventService implements MessageListener {
             send(taskId, subscription, initialEvent.get(), true);
         } catch (RuntimeException ex) {
             remove(taskId, subscription);
-            emitter.completeWithError(ex);
             throw ex;
         }
         return emitter;

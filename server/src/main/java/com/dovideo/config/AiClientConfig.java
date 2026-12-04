@@ -18,6 +18,7 @@ public class AiClientConfig {
                 .connectTimeout(Duration.ofSeconds(10))
                 .readTimeout(Duration.ofSeconds(120))
                 .writeTimeout(Duration.ofSeconds(60))
+                .callTimeout(Duration.ofSeconds(150))
                 .build();
     }
 }

@@ -65,9 +65,9 @@ class VideoAnalysisConsumerTest {
                 redissonClient, taskRecordMapper, transcriptionMapper, summaryMapper,
                 audioExtractionService, resultWriter, taskEventService,
                 stateService, metrics, appProperties);
-        when(redissonClient.getLock(AnalysisTaskKeys.analysisLock(
+        org.mockito.Mockito.lenient().when(redissonClient.getLock(AnalysisTaskKeys.analysisLock(
                 MD5, AnalysisTaskKeys.goalDigest(GOAL)))).thenReturn(analysisLock);
-        when(redissonClient.getLock(AnalysisTaskKeys.contentLock(MD5))).thenReturn(contentLock);
+        org.mockito.Mockito.lenient().when(redissonClient.getLock(AnalysisTaskKeys.contentLock(MD5))).thenReturn(contentLock);
     }
 
     @Test
@@ -79,6 +79,7 @@ class VideoAnalysisConsumerTest {
         assertThrows(IllegalStateException.class, () -> consumer.onMessage(message()));
 
         verify(stateService).markRetrying(1L);
+        verify(stateService).refreshActiveIfOwned(eq(1L), anyString());
         verify(analysisLock, never()).unlock();
     }
 
@@ -89,12 +90,13 @@ class VideoAnalysisConsumerTest {
         VideoTaskRecord task = task(TaskStatusEnum.PROCESSING.getCode());
         when(taskRecordMapper.selectById(1L)).thenReturn(task);
         when(summaryMapper.selectOne(any())).thenReturn(AiSummaryResult.builder().id(9L).build());
+        when(resultWriter.markTaskSuccess(task)).thenReturn(true);
 
         consumer.onMessage(message());
 
         verify(resultWriter).markTaskSuccess(task);
-        verify(resultWriter).cacheSuccess(task);
-        verify(audioExtractionService, never()).transcribeFromMinio(anyString(), any());
+        verify(resultWriter).cacheSuccess(eq(task), anyString());
+        verify(audioExtractionService, never()).transcribeFromMinio(anyString(), anyString(), any());
         verify(analysisLock).unlock();
     }
 
@@ -105,20 +107,47 @@ class VideoAnalysisConsumerTest {
         when(analysisLock.isHeldByCurrentThread()).thenReturn(true);
         VideoTaskRecord task = task(TaskStatusEnum.UPLOADED.getCode());
         when(taskRecordMapper.selectById(1L)).thenReturn(task);
+        when(taskRecordMapper.update(org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(1);
         when(summaryMapper.selectOne(any())).thenReturn(null);
         when(transcriptionMapper.selectOne(any())).thenReturn(
                 VideoTranscription.builder().videoMd5(MD5).transcriptionContent("已有逐字稿").build());
+        when(stateService.readSummaryCheckpoint(eq(MD5), anyString())).thenReturn(null);
         SummaryResult summary = SummaryResult.builder().summary("目标总结").build();
         when(audioExtractionService.analyzeTranscript("已有逐字稿", GOAL)).thenReturn(summary);
 
         consumer.onMessage(message());
 
-        verify(audioExtractionService, never()).transcribeFromMinio(anyString(), any());
+        verify(audioExtractionService, never()).transcribeFromMinio(anyString(), anyString(), any());
         verify(audioExtractionService).analyzeTranscript("已有逐字稿", GOAL);
+        verify(stateService).saveSummaryCheckpoint(eq(MD5), anyString(), eq(summary));
         verify(resultWriter).persist(task, "已有逐字稿", summary);
-        verify(resultWriter).cacheSuccess(task);
+        verify(stateService).clearSummaryCheckpoint(eq(MD5), anyString());
+        verify(resultWriter).cacheSuccess(eq(task), anyString());
         verify(contentLock).unlock();
         verify(analysisLock).unlock();
+    }
+
+    @Test
+    void shouldRestoreSummaryFromRedisCheckpointWhenPreviousDbPersistFailed() throws Exception {
+        when(analysisLock.tryLock(anyLong(), eq(TimeUnit.SECONDS))).thenReturn(true);
+        when(contentLock.tryLock(anyLong(), eq(TimeUnit.SECONDS))).thenReturn(true);
+        when(analysisLock.isHeldByCurrentThread()).thenReturn(true);
+        VideoTaskRecord task = task(TaskStatusEnum.PROCESSING.getCode());
+        when(taskRecordMapper.selectById(1L)).thenReturn(task);
+        when(taskRecordMapper.update(org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(1);
+        when(summaryMapper.selectOne(any())).thenReturn(null);
+        when(transcriptionMapper.selectOne(any())).thenReturn(
+                VideoTranscription.builder().videoMd5(MD5).transcriptionContent("已有逐字稿").build());
+        SummaryResult checkpointSummary = SummaryResult.builder().summary("缓存恢复的总结").tokenCost(888).build();
+        when(stateService.readSummaryCheckpoint(eq(MD5), anyString())).thenReturn(checkpointSummary);
+
+        consumer.onMessage(message());
+
+        // 命中阶段级 Checkpoint：不重复调用昂贵的 LLM，直接恢复落库！
+        verify(audioExtractionService, never()).analyzeTranscript(anyString(), anyString());
+        verify(resultWriter).persist(task, "已有逐字稿", checkpointSummary);
+        verify(stateService).clearSummaryCheckpoint(eq(MD5), anyString());
+        verify(resultWriter).cacheSuccess(eq(task), anyString());
     }
 
     @Test
@@ -128,9 +157,10 @@ class VideoAnalysisConsumerTest {
         when(analysisLock.isHeldByCurrentThread()).thenReturn(true);
         VideoTaskRecord task = task(TaskStatusEnum.UPLOADED.getCode());
         when(taskRecordMapper.selectById(1L)).thenReturn(task);
+        when(taskRecordMapper.update(org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(1);
         when(summaryMapper.selectOne(any())).thenReturn(null);
         when(transcriptionMapper.selectOne(any())).thenReturn(null);
-        when(audioExtractionService.transcribeFromMinio(eq("videos/" + MD5 + "/course.mp4"), any()))
+        when(audioExtractionService.transcribeFromMinio(eq(MD5), eq("videos/" + MD5 + "/course.mp4"), any()))
                 .thenReturn("新逐字稿");
         SummaryResult summary = SummaryResult.builder().summary("目标总结").build();
         when(audioExtractionService.analyzeTranscript("新逐字稿", GOAL)).thenReturn(summary);
@@ -138,26 +168,40 @@ class VideoAnalysisConsumerTest {
         consumer.onMessage(message());
 
         verify(resultWriter).saveTranscriptionIfAbsent(task, "新逐字稿");
+        verify(stateService).clearAsrSegmentCheckpoint(MD5);
         verify(resultWriter).persist(task, "新逐字稿", summary);
-        verify(resultWriter).cacheSuccess(task);
+        verify(resultWriter).cacheSuccess(eq(task), anyString());
     }
 
     @Test
-    void shouldFailPermanentlyWithoutMqRetryForNonRetryableAiError() throws Exception {
+    void shouldFailPermanentlyWithSanitizedMessageWithoutMqRetryForNonRetryableAiError() throws Exception {
         when(analysisLock.tryLock(anyLong(), eq(TimeUnit.SECONDS))).thenReturn(true);
         when(contentLock.tryLock(anyLong(), eq(TimeUnit.SECONDS))).thenReturn(true);
         when(analysisLock.isHeldByCurrentThread()).thenReturn(true);
         when(contentLock.isHeldByCurrentThread()).thenReturn(true);
         when(taskRecordMapper.selectById(1L)).thenReturn(task(TaskStatusEnum.UPLOADED.getCode()));
+        when(taskRecordMapper.update(org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(1);
         when(summaryMapper.selectOne(any())).thenReturn(null);
         when(transcriptionMapper.selectOne(any())).thenReturn(null);
-        when(audioExtractionService.transcribeFromMinio(anyString(), any()))
-                .thenThrow(new AiClientException("402", false, 402, null));
+        when(audioExtractionService.transcribeFromMinio(anyString(), anyString(), any()))
+                .thenThrow(new AiClientException("upstream raw body secret_token=sk-xxx", false, 402, null));
 
         assertDoesNotThrow(() -> consumer.onMessage(message()));
 
-        verify(stateService).markFailed(eq(1L), anyString());
-        verify(stateService).releaseActive(1L);
+        verify(stateService).markFailed(eq(1L), anyString(), org.mockito.ArgumentMatchers.contains("HTTP 402"));
+        verify(stateService).releaseActiveIfOwned(eq(1L), anyString());
+    }
+
+    @Test
+    void shouldDiscardStaleMessageImmediatelyWhenTaskAlreadySwitchedToNewGoal() throws Exception {
+        VideoTaskRecord switchedTask = task(TaskStatusEnum.QUEUED.getCode());
+        switchedTask.setGoalDigest(AnalysisTaskKeys.goalDigest("全新目标"));
+        when(taskRecordMapper.selectById(1L)).thenReturn(switchedTask);
+
+        consumer.onMessage(message());
+
+        verify(analysisLock, never()).tryLock(anyLong(), any());
+        verify(stateService, never()).releaseActiveIfOwned(anyLong(), anyString());
     }
 
     private AnalysisTaskMessage message() {

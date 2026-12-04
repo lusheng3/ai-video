@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" width="1200" height="520">
+  <defs>
+    <linearGradient id="mBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b0f17"/>
+      <stop offset="100%" stop-color="#141a27"/>
+    </linearGradient>
+    <marker id="mArrB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
+    </marker>
+    <marker id="mArrG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <marker id="mArrP" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#c084fc"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="520" rx="16" fill="url(#mBg)" stroke="#263145" stroke-width="2"/>
+  <text x="38" y="44" fill="#f0f4f8" font-size="21" font-weight="700" font-family="system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif">长视频安全抽音切段 &amp; 超长逐字稿 Map-Reduce 分层总结流水线</text>
+  <text x="38" y="68" fill="#8b94a7" font-size="13" font-family="system-ui, 'PingFang SC', sans-serif">攻克“大音频超第三方接口体积上限”、“FFmpeg 子进程流阻塞死锁”与“2 小时课程超长文本暴力截断丢考点”三大痛点</text>
+
+  <!-- Stage 1: FFmpeg Virtual Thread Guard -->
+  <rect x="36" y="96" width="262" height="388" rx="12" fill="#161e2e" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="54" y="126" fill="#60a5fa" font-size="15" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">1. 音频解封装与虚拟线程守卫</text>
+
+  <rect x="54" y="146" width="226" height="98" rx="8" fill="#1e293b"/>
+  <text x="68" y="170" fill="#e2e8f0" font-size="12.5" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">Java 21 虚拟线程异步吸流</text>
+  <text x="68" y="192" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• 虚拟线程异步排空 stdout</text>
+  <text x="68" y="212" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• 64KB 截断缓冲防日志刷屏 OOM</text>
+  <text x="68" y="232" fill="#f87171" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• 超时 destroyForcibly 防锁死锁</text>
+
+  <rect x="54" y="260" width="226" height="104" rx="8" fill="#1e293b"/>
+  <text x="68" y="284" fill="#e2e8f0" font-size="12.5" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">16kHz 单声道 300s 切片</text>
+  <text x="68" y="306" fill="#6ee7ff" font-size="11.5" font-family="Consolas, monospace">segment-000.wav (~9.4 MB)</text>
+  <text x="68" y="328" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• 1h 原音频 &gt;100MB 会被网关拒绝</text>
+  <text x="68" y="348" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• 5 分钟一段完美适配 ASR 限制</text>
+
+  <rect x="54" y="380" width="226" height="84" rx="8" fill="#172536" stroke="#2563eb"/>
+  <text x="68" y="404" fill="#60a5fa" font-size="12.5" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">无状态清理铁律 (finally)</text>
+  <text x="68" y="426" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">无论成功或异常，强制递归删除</text>
+  <text x="68" y="446" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">本地临时音频目录，磁盘零残留</text>
+
+  <line x1="298" y1="290" x2="332" y2="290" stroke="#60a5fa" stroke-width="2" marker-end="url(#mArrB)"/>
+
+  <!-- Stage 2: Segmented ASR & Timeline Alignment -->
+  <rect x="336" y="96" width="242" height="388" rx="12" fill="#161e2e" stroke="#10b981" stroke-width="1.5"/>
+  <text x="354" y="126" fill="#34d399" font-size="15" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">2. 逐段 ASR 与时间轴对齐</text>
+
+  <rect x="354" y="146" width="206" height="148" rx="8" fill="#1e293b"/>
+  <text x="368" y="172" fill="#e2e8f0" font-size="12.5" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">OpenAI 兼容语音转写客户端</text>
+  <text x="368" y="194" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">SenseVoice / Whisper 流式上传</text>
+  <text x="368" y="220" fill="#6ee7ff" font-size="11.5" font-family="Consolas, monospace">[00:00-05:00] 第一段文本...</text>
+  <text x="368" y="242" fill="#6ee7ff" font-size="11.5" font-family="Consolas, monospace">[05:00-10:00] 第二段文本...</text>
+  <text x="368" y="264" fill="#6ee7ff" font-size="11.5" font-family="Consolas, monospace">[01:25:00-01:30:00] 末段...</text>
+
+  <rect x="354" y="312" width="206" height="152" rx="8" fill="#162b23" stroke="#10b981"/>
+  <text x="368" y="338" fill="#34d399" font-size="12.5" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">自适应长度路由决策</text>
+  <text x="368" y="366" fill="#d1fae5" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">• ≤ 24,000 字（常规视频）：</text>
+  <text x="374" y="386" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">单轮 Single-Pass 低延迟总结</text>
+  <text x="368" y="414" fill="#fbbf24" font-size="11.5" font-weight="600" font-family="system-ui, 'PingFang SC', sans-serif">• &gt; 24,000 字（2h+ 长课）：</text>
+  <text x="374" y="434" fill="#fde68a" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">自动切换 Map-Reduce 分层归纳</text>
+  <text x="374" y="452" fill="#fde68a" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">杜绝后半场期末重点被截断！</text>
+
+  <line x1="578" y1="290" x2="606" y2="290" stroke="#34d399" stroke-width="2" marker-end="url(#mArrG)"/>
+
+  <!-- Stage 3: Map-Reduce Hierarchical Summarization & Schema Guard -->
+  <rect x="610" y="96" width="554" height="388" rx="12" fill="#161e2e" stroke="#a855f7" stroke-width="1.5"/>
+  <text x="630" y="126" fill="#c084fc" font-size="15" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">3. Map-Reduce 二阶段分层归纳 &amp; JSON 结构化强约束</text>
+
+  <!-- Map Phase -->
+  <rect x="630" y="146" width="234" height="196" rx="8" fill="#1e293b" stroke="#8b5cf6"/>
+  <text x="646" y="172" fill="#d8b4fe" font-size="13" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">Map 阶段：语义边界切片提炼</text>
+  <text x="646" y="196" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">按自然段落切分 ≤18,000 字窗口</text>
+  <rect x="646" y="210" width="202" height="34" rx="5" fill="#271f3d"/>
+  <text x="658" y="232" fill="#e9d5ff" font-size="11.5" font-family="Consolas, monospace">Chunk 1 → 阶段摘要 + 时间轴</text>
+  <rect x="646" y="252" width="202" height="34" rx="5" fill="#271f3d"/>
+  <text x="658" y="274" fill="#e9d5ff" font-size="11.5" font-family="Consolas, monospace">Chunk 2 → 阶段摘要 + 时间轴</text>
+  <rect x="646" y="294" width="202" height="34" rx="5" fill="#271f3d"/>
+  <text x="658" y="316" fill="#e9d5ff" font-size="11.5" font-family="Consolas, monospace">Chunk K → 阶段摘要 + 时间轴</text>
+
+  <line x1="864" y1="244" x2="896" y2="244" stroke="#c084fc" stroke-width="2" marker-end="url(#mArrP)"/>
+
+  <!-- Reduce Phase -->
+  <rect x="900" y="146" width="244" height="196" rx="8" fill="#1e293b" stroke="#10b981"/>
+  <text x="916" y="172" fill="#34d399" font-size="13" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">Reduce 阶段：全局对齐汇总</text>
+  <text x="916" y="196" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">融合全片各时段浓缩证据与 userGoal</text>
+  <text x="916" y="222" fill="#cbd5e1" font-size="12" font-family="Consolas, monospace">{</text>
+  <text x="928" y="242" fill="#6ee7b7" font-size="11.5" font-family="Consolas, monospace">"summary": "全片200字精要",</text>
+  <text x="928" y="262" fill="#6ee7b7" font-size="11.5" font-family="Consolas, monospace">"keyPoints": ["考点1..8"],</text>
+  <text x="928" y="282" fill="#6ee7b7" font-size="11.5" font-family="Consolas, monospace">"chapters": [{"00:00~..."}],</text>
+  <text x="928" y="302" fill="#fbbf24" font-size="11.5" font-family="Consolas, monospace">"tokenCost": Σ(Map)+Reduce</text>
+  <text x="916" y="322" fill="#cbd5e1" font-size="12" font-family="Consolas, monospace">}</text>
+
+  <!-- Schema & Prompt Guard -->
+  <rect x="630" y="358" width="514" height="106" rx="8" fill="#1b2232" stroke="#475569"/>
+  <text x="646" y="382" fill="#e2e8f0" font-size="13" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">多层防幻觉与结构化输出保障（保证 Java 反序列化 99.9%+ 稳定）</text>
+  <text x="646" y="406" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">① 四段式结构化 Prompt + 内置 Few-Shot 标准示例 + 低随机度 temperature=0.3</text>
+  <text x="646" y="428" fill="#94a3b8" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">② 开启 response_format=json_object 强约束 + 解析层自动剥离 Markdown 围栏</text>
+  <text x="646" y="448" fill="#34d399" font-size="11.5" font-family="system-ui, 'PingFang SC', sans-serif">③ 偶发截断导致 JSON 残缺时标记 retryable=true，自动触发指数退避重试恢复</text>
+</svg>

@@ -1,11 +1,22 @@
 package com.dovideo.client.prompt;
 
+import com.dovideo.client.dto.Chapter;
+import com.dovideo.client.dto.SummaryResult;
+
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * LLM 结构化总结 Prompt 构建器：
- * 使用 [Role] / [Task] / [Constraint] / [Output Format] 四段式 + Few-Shot 示例，
- * 强制模型输出严格 JSON，杜绝自由发挥导致解析失败。
+ * 1. 使用 [Role] / [Task] / [Constraint] / [Output Format] 四段式 + Few-Shot 示例，强制模型输出严格 JSON；
+ * 2. 针对超长视频（逐字稿超过单轮窗口阈值）提供按自然段落边界切片与 Map-Reduce 二阶段汇总 Prompt，消除后半段内容硬截断丢失。
  */
 public final class SummaryPromptBuilder {
+
+    /** 单轮直接总结的最大字符阈值；超出后自动切换为 Map-Reduce 分段汇总 */
+    public static final int SINGLE_PASS_MAX_CHARS = 24000;
+    /** Map 阶段每个窗口分片的目标上限字符数 */
+    public static final int MAP_CHUNK_MAX_CHARS = 18000;
 
     private SummaryPromptBuilder() {
     }
@@ -40,10 +51,8 @@ public final class SummaryPromptBuilder {
 
     public static String buildUserPrompt(String transcript, String userGoal) {
         String safeTranscript = transcript == null ? "" : transcript;
-        // 逐字稿可能长达数万字，按字符截断，避免超出模型上下文窗口（生产环境应做分段 Map-Reduce 总结）
-        int maxChars = 30000;
-        if (safeTranscript.length() > maxChars) {
-            safeTranscript = safeTranscript.substring(0, maxChars) + "\n...(逐字稿过长，已截断)";
+        if (safeTranscript.length() > SINGLE_PASS_MAX_CHARS) {
+            safeTranscript = safeTranscript.substring(0, SINGLE_PASS_MAX_CHARS);
         }
         return """
                 分析目标：%s
@@ -51,5 +60,73 @@ public final class SummaryPromptBuilder {
                 视频逐字稿：
                 %s
                 """.formatted(userGoal == null ? "提炼视频核心内容" : userGoal, safeTranscript);
+    }
+
+    /**
+     * 按自然换行段落切分超长逐字稿，尽量保留 [MM:SS-MM:SS] 时间戳块完整性。
+     */
+    public static List<String> splitTranscriptIntoChunks(String transcript, int maxChunkChars) {
+        if (transcript == null || transcript.isBlank()) {
+            return List.of("");
+        }
+        int limit = Math.max(1000, maxChunkChars);
+        if (transcript.length() <= limit) {
+            return List.of(transcript);
+        }
+        List<String> chunks = new ArrayList<>();
+        int start = 0;
+        int length = transcript.length();
+        while (start < length) {
+            int end = Math.min(start + limit, length);
+            if (end < length) {
+                int splitAt = transcript.lastIndexOf("\n\n", end);
+                if (splitAt <= start + limit / 2) {
+                    splitAt = transcript.lastIndexOf('\n', end);
+                }
+                if (splitAt > start + limit / 2) {
+                    end = splitAt + 1;
+                }
+            }
+            chunks.add(transcript.substring(start, end).trim());
+            start = end;
+        }
+        return chunks;
+    }
+
+    /**
+     * Reduce 阶段：将各时间窗口的局部结构化摘要合并为带时间轴的浓缩上下文，供最终全局归纳。
+     */
+    public static String buildReducePrompt(List<SummaryResult> partialResults, String userGoal) {
+        StringBuilder condensed = new StringBuilder();
+        for (int i = 0; i < partialResults.size(); i++) {
+            SummaryResult part = partialResults.get(i);
+            condensed.append("=== 第 ").append(i + 1).append(" 部分阶段摘要 ===\n");
+            if (part.getSummary() != null && !part.getSummary().isBlank()) {
+                condensed.append("阶段概述：").append(part.getSummary()).append('\n');
+            }
+            if (part.getKeyPoints() != null && !part.getKeyPoints().isEmpty()) {
+                condensed.append("阶段要点：").append(String.join("；", part.getKeyPoints())).append('\n');
+            }
+            if (part.getChapters() != null && !part.getChapters().isEmpty()) {
+                for (Chapter ch : part.getChapters()) {
+                    condensed.append("- [")
+                            .append(ch.getStartTime() == null ? "" : ch.getStartTime())
+                            .append('-')
+                            .append(ch.getEndTime() == null ? "" : ch.getEndTime())
+                            .append("] ")
+                            .append(ch.getTitle() == null ? "" : ch.getTitle())
+                            .append("：")
+                            .append(ch.getContent() == null ? "" : ch.getContent())
+                            .append('\n');
+                }
+            }
+            condensed.append('\n');
+        }
+        return """
+                分析目标：%s
+
+                以下是长视频按时间顺序分段提炼出的阶段摘要与时间轴证据，请基于全量阶段信息汇总生成最终完整视频的结构化总结：
+                %s
+                """.formatted(userGoal == null ? "提炼视频核心内容" : userGoal, condensed.toString().trim());
     }
 }

@@ -50,6 +50,7 @@ public class MockLlmClient implements LlmClient {
             TimeUnit.MILLISECONDS.sleep(millis);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            throw new IllegalStateException("Mock LLM 执行被中断", e);
         }
     }
 }

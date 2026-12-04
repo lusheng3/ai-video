@@ -68,8 +68,6 @@ class AnalysisServiceTest {
     @Test
     void shouldReturnDuplicateWithoutSendingMqWhenActiveKeyAlreadyExists() {
         when(taskRecordMapper.selectById(1L)).thenReturn(task(1L));
-        when(transcriptionMapper.selectCount(any())).thenReturn(0L);
-        when(summaryMapper.selectCount(any())).thenReturn(0L);
         when(stateService.acquireActive(eq(1L), anyString())).thenReturn(false);
 
         AnalysisSubmitResponse response = analysisService.submit(1L, "总结重点", 1001L);
@@ -83,6 +81,7 @@ class AnalysisServiceTest {
     void shouldReuseExistingSameGoalResultWithoutSendingMq() {
         VideoTaskRecord task = task(2L);
         when(taskRecordMapper.selectById(2L)).thenReturn(task);
+        when(stateService.acquireActive(eq(2L), anyString())).thenReturn(true);
         when(transcriptionMapper.selectCount(any())).thenReturn(1L);
         when(summaryMapper.selectCount(any())).thenReturn(1L);
 
@@ -90,8 +89,9 @@ class AnalysisServiceTest {
 
         assertTrue(response.isReused());
         assertEquals(TaskStatusEnum.SUCCESS.getCode(), response.getStatus());
-        verify(resultWriter).markTaskSuccess(task);
-        verify(resultWriter).cacheSuccess(task);
+        verify(taskRecordMapper).update(org.mockito.ArgumentMatchers.isNull(), any());
+        verify(resultWriter).cacheSuccess(eq(task), anyString());
+        verify(stateService).releaseActiveIfOwned(eq(2L), anyString());
         verify(rocketMQTemplate, never()).syncSend(anyString(), any(Object.class));
     }
 
@@ -114,11 +114,28 @@ class AnalysisServiceTest {
     }
 
     @Test
-    void shouldRollbackActiveStateWhenMqSendFails() {
+    void shouldTreatBrokerFlushDiskTimeoutAsAcceptedWithoutRollingBack() {
+        VideoTaskRecord task = task(33L);
+        when(taskRecordMapper.selectById(33L)).thenReturn(task);
+        when(transcriptionMapper.selectCount(any())).thenReturn(0L);
+        when(summaryMapper.selectCount(any())).thenReturn(0L);
+        when(stateService.acquireActive(eq(33L), anyString())).thenReturn(true);
+        when(rocketMQTemplate.syncSend(anyString(), any(Object.class)))
+                .thenReturn(new SendResult(SendStatus.FLUSH_DISK_TIMEOUT, "msg-2", "offset-2", null, 0L));
+
+        AnalysisSubmitResponse response = analysisService.submit(33L, "总结重点", 1001L);
+
+        assertEquals("ACCEPTED", response.getDisposition());
+        verify(stateService, never()).releaseActiveIfOwned(eq(33L), anyString());
+    }
+
+    @Test
+    void shouldRollbackActiveStateSafelyWhenMqSendFails() {
         when(taskRecordMapper.selectById(4L)).thenReturn(task(4L));
         when(transcriptionMapper.selectCount(any())).thenReturn(0L);
         when(summaryMapper.selectCount(any())).thenReturn(0L);
         when(stateService.acquireActive(eq(4L), anyString())).thenReturn(true);
+        when(taskRecordMapper.update(org.mockito.ArgumentMatchers.isNull(), any())).thenReturn(1);
         when(rocketMQTemplate.syncSend(anyString(), any(Object.class)))
                 .thenThrow(new RuntimeException("broker down"));
 
@@ -127,8 +144,33 @@ class AnalysisServiceTest {
 
         assertEquals(ErrorCode.SERVICE_UNAVAILABLE, ex.getErrorCode());
         verify(stateService).clearStatus(4L);
-        verify(stateService).releaseActive(4L);
+        verify(stateService).releaseActiveIfOwned(eq(4L), anyString());
         verify(metrics).mqSendFailure();
+    }
+
+    @Test
+    void shouldPrioritizeMysqlSuccessAndIgnoreStaleGoalFailureCacheInGetStatus() {
+        String oldDigest = com.dovideo.util.AnalysisTaskKeys.goalDigest("旧目标");
+        String newDigest = com.dovideo.util.AnalysisTaskKeys.goalDigest("新目标");
+
+        // 场景 A：MySQL 已经是 SUCCESS，即使 Redis 残留脏缓存也应直接返回成功结果
+        VideoTaskRecord succeededTask = task(70L);
+        succeededTask.setStatus(TaskStatusEnum.SUCCESS.getCode());
+        succeededTask.setGoalDigest(newDigest);
+        when(taskRecordMapper.selectById(70L)).thenReturn(succeededTask);
+        var successResp = analysisService.getStatus(70L, 1001L);
+        assertEquals(TaskStatusEnum.SUCCESS.getCode(), successResp.getStatus());
+        assertEquals(100, successResp.getProgress());
+
+        // 场景 B：用户已切换到新目标 QUEUED，Redis 残留旧目标的 FAILED:<oldDigest>|... 缓存应自动忽略
+        VideoTaskRecord queuedNewGoal = task(71L);
+        queuedNewGoal.setStatus(TaskStatusEnum.QUEUED.getCode());
+        queuedNewGoal.setGoalDigest(newDigest);
+        when(taskRecordMapper.selectById(71L)).thenReturn(queuedNewGoal);
+        when(stateService.readStatus(71L)).thenReturn("FAILED:" + oldDigest + "|旧目标分析失败");
+
+        var queuedResp = analysisService.getStatus(71L, 1001L);
+        assertEquals(TaskStatusEnum.QUEUED.getCode(), queuedResp.getStatus());
     }
 
     @Test
@@ -171,6 +213,24 @@ class AnalysisServiceTest {
 
         assertEquals(1, accepted.get());
         verify(rocketMQTemplate, times(1)).syncSend(anyString(), any(Object.class));
+    }
+
+    @Test
+    void shouldRejectSubmitWhenVideoIsStillMergingOrStaging() {
+        VideoTaskRecord mergingTask = VideoTaskRecord.builder()
+                .id(6L)
+                .userId(1001L)
+                .videoMd5(MD5)
+                .fileUrl("staging/6/course.mp4")
+                .status(TaskStatusEnum.MERGING.getCode())
+                .build();
+        when(taskRecordMapper.selectById(6L)).thenReturn(mergingTask);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> analysisService.submit(6L, "总结重点", 1001L));
+
+        assertEquals(ErrorCode.CONFLICT, ex.getErrorCode());
+        verify(rocketMQTemplate, never()).syncSend(anyString(), any(Object.class));
     }
 
     private VideoTaskRecord task(Long id) {

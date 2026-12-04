@@ -45,6 +45,14 @@ public final class AnalysisTaskKeys {
         return "analysis:completed:" + videoMd5 + ":" + goalDigest;
     }
 
+    public static String asrSegmentCheckpoint(String videoMd5) {
+        return "checkpoint:asr-segments:" + videoMd5;
+    }
+
+    public static String summaryCheckpoint(String videoMd5, String goalDigest) {
+        return "checkpoint:summary:" + videoMd5 + ":" + goalDigest;
+    }
+
     private static String sha256(String value) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");

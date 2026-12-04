@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS video_transcription (
     is_deleted            TINYINT     NOT NULL DEFAULT 0 COMMENT '逻辑删除：0-未删除，1-已删除',
     PRIMARY KEY (id),
     UNIQUE KEY uk_transcription_md5 (video_md5),
-    UNIQUE KEY uk_transcription_task (task_id)
+    KEY idx_transcription_task (task_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='视频原始转录长文本明细表(垂直拆分)';
 
 -- 4. AI分析结果表 (ai_summary_result) —— 垂直分表剥离结构化JSON产物

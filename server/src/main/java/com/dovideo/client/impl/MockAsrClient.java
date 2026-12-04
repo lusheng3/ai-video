@@ -39,6 +39,7 @@ public class MockAsrClient implements AsrClient {
             TimeUnit.MILLISECONDS.sleep(millis);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            throw new IllegalStateException("Mock ASR 执行被中断", e);
         }
     }
 }

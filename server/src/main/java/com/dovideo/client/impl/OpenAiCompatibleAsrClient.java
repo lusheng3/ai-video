@@ -19,18 +19,20 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
- * OpenAI 兼容协议的语音转写客户端（默认对接硅基流动 SenseVoice）。
- * 也可无缝切换到阿里云 DashScope、本地 faster-whisper 等提供 /audio/transcriptions 的服务。
+ * OpenAI 兼容协议的语音转写客户端（默认对接硅基流动 SenseVoice）：
+ * 1. 使用文件流式上传 RequestBody.create(File)，避免每次重试在 JVM 堆上分配 ~9.4MB byte[]；
+ * 2. 对静音/课间休息产生的合法空文本（{"text":""}）返回空串由上层自动跳过，避免误判为异常触发死信。
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "app.mock-enabled", havingValue = "false")
 public class OpenAiCompatibleAsrClient implements AsrClient {
+
+    private static final MediaType AUDIO_WAV = MediaType.parse("audio/wav");
 
     private final OkHttpClient aiHttpClient;
     private final AppProperties appProperties;
@@ -44,19 +46,19 @@ public class OpenAiCompatibleAsrClient implements AsrClient {
 
     private String doTranscribe(AppProperties.AsrProps asr, Path audioFile) {
         try {
-            byte[] audioBytes = Files.readAllBytes(audioFile);
-            RequestBody fileBody = RequestBody.create(audioBytes, MediaType.parse("application/octet-stream"));
-            MultipartBody multipartBody = new MultipartBody.Builder()
+            RequestBody fileBody = RequestBody.create(audioFile.toFile(), AUDIO_WAV);
+            MultipartBody.Builder formBuilder = new MultipartBody.Builder()
                     .setType(MultipartBody.FORM)
                     .addFormDataPart("file", audioFile.getFileName().toString(), fileBody)
-                    .addFormDataPart("model", asr.getModel())
-                    .addFormDataPart("language", asr.getLanguage())
-                    .build();
+                    .addFormDataPart("model", asr.getModel());
+            if (asr.getLanguage() != null && !asr.getLanguage().isBlank()) {
+                formBuilder.addFormDataPart("language", asr.getLanguage().trim());
+            }
 
             Request request = new Request.Builder()
                     .url(normalizeBaseUrl(asr.getBaseUrl()) + "/audio/transcriptions")
                     .header("Authorization", "Bearer " + asr.getApiKey())
-                    .post(multipartBody)
+                    .post(formBuilder.build())
                     .build();
 
             try (Response response = aiHttpClient.newCall(request).execute()) {
@@ -70,12 +72,13 @@ public class OpenAiCompatibleAsrClient implements AsrClient {
                             null);
                 }
                 JSONObject json = JSON.parseObject(responseText);
-                String text = json.getString("text");
-                if (text == null || text.isBlank()) {
-                    throw new AiClientException("ASR 返回内容为空", true, response.code(), null);
+                if (json == null || !json.containsKey("text")) {
+                    throw new AiClientException("ASR 响应格式缺少 text 字段", true, response.code(), null);
                 }
-                log.info("asr_transcribe_success chars={}", text.length());
-                return text;
+                String text = json.getString("text");
+                String safeText = text == null ? "" : text.trim();
+                log.info("asr_transcribe_success chars={}", safeText.length());
+                return safeText;
             }
         } catch (AiClientException ex) {
             throw ex;

@@ -7,11 +7,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Supplier;
 
 /**
- * 通用指数退避重试器（对应简历亮点5 & 《项目拷打》PDF第34~35页）：
- * 针对网络超时、HTTP 429、HTTP 5xx 等瞬时异常，按 1s -> 2s -> 4s 指数退避重试；
+ * 通用指数退避重试器：
+ * 针对网络超时、HTTP 429、HTTP 5xx 等瞬时异常，按 1s -> 2s -> 4s (+ 随机抖动 Jitter 防惊群) 指数退避重试；
  * 对 400/401/403 等永久异常立即失败，绝不浪费重试次数。
  */
 @Slf4j
@@ -24,24 +25,32 @@ public class ExponentialBackoffRetry {
 
     private final int maxAttempts;
     private final long initialBackoffMs;
+    private final long jitterBoundMs;
     private final Sleeper sleeper;
 
     @Autowired
     public ExponentialBackoffRetry(AppProperties appProperties) {
         this(
-                appProperties.getAi().getMaxRetries(),
+                // maxRetries 表示首次失败后的重试次数（默认 3 次重试：1s -> 2s -> 4s，总尝试 4 次）
+                Math.max(1, appProperties.getAi().getMaxRetries() + 1),
                 appProperties.getAi().getInitialBackoffMs(),
+                250L,
                 Thread::sleep
         );
     }
 
-    /** 供单元测试注入虚拟时钟，避免真实 sleep */
+    /** 供单元测试注入虚拟时钟（默认无随机抖动以便精确断言退避序列） */
     public ExponentialBackoffRetry(int maxAttempts, long initialBackoffMs, Sleeper sleeper) {
+        this(maxAttempts, initialBackoffMs, 0L, sleeper);
+    }
+
+    public ExponentialBackoffRetry(int maxAttempts, long initialBackoffMs, long jitterBoundMs, Sleeper sleeper) {
         if (maxAttempts < 1) {
             throw new IllegalArgumentException("maxAttempts must be >= 1");
         }
         this.maxAttempts = maxAttempts;
         this.initialBackoffMs = initialBackoffMs;
+        this.jitterBoundMs = Math.max(0L, jitterBoundMs);
         this.sleeper = sleeper;
     }
 
@@ -54,9 +63,11 @@ public class ExponentialBackoffRetry {
                 if (!isRetryable(ex) || attempt >= maxAttempts) {
                     throw ex;
                 }
+                long jitter = jitterBoundMs > 0 ? ThreadLocalRandom.current().nextLong(jitterBoundMs) : 0L;
+                long waitMs = backoff + jitter;
                 log.warn("exponential_backoff_retry operation={} attempt={}/{} backoffMs={} cause={}",
-                        operation, attempt, maxAttempts, backoff, ex.getMessage());
-                sleepQuietly(backoff);
+                        operation, attempt, maxAttempts, waitMs, ex.getMessage());
+                sleepQuietly(waitMs);
                 backoff *= 2;
             }
         }

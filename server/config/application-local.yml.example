@@ -3,8 +3,9 @@ app:
   mock-enabled: false
 
   ai:
-    # FFmpeg 可执行文件绝对路径（Windows 反斜杠请改成 /）
-    ffmpeg-path: C:/Users/lusheng/AppData/Local/Microsoft/WinGet/Packages/Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe/ffmpeg-9.0.2-full_build/bin/ffmpeg.exe
+    # FFmpeg 与 FFprobe 可执行文件路径（已加入系统 PATH 时保持默认即可；Windows 自定义路径请使用 /）
+    ffmpeg-path: ffmpeg
+    ffprobe-path: ffprobe
 
     # 语音转写：硅基流动（OpenAI 兼容 /audio/transcriptions）
     asr:

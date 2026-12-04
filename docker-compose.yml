@@ -17,7 +17,7 @@ services:
       - mysql-data:/var/lib/mysql
 
   redis:
-    image: redis:latest
+    image: redis:7.4-alpine
     container_name: dovideo-redis
     restart: unless-stopped
     ports:
@@ -62,6 +62,7 @@ services:
       JAVA_OPT_EXT: -server -Xms1g -Xmx1g -Xmn512m -XX:MaxDirectMemorySize=512m -XX:MaxMetaspaceSize=256m
     volumes:
       - ./rocketmq/broker.conf:/home/rocketmq/broker.conf:ro
+      - rmq-store:/home/rocketmq/store
     command: sh mqbroker -n rmqnamesrv:9876 -c /home/rocketmq/broker.conf
     depends_on:
       - rmqnamesrv
@@ -70,3 +71,4 @@ volumes:
   mysql-data:
   redis-data:
   minio-data:
+  rmq-store:

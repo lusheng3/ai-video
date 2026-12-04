@@ -2,7 +2,7 @@ package com.dovideo.service;
 
 import com.alibaba.fastjson2.JSON;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.dovideo.client.dto.SummaryResult;
 import com.dovideo.entity.AiSummaryResult;
 import com.dovideo.entity.VideoTaskRecord;
@@ -21,9 +21,9 @@ import java.time.LocalDateTime;
 
 /**
  * 分析结果落库器：
- * 1. 逐字稿写入 video_transcription（video_md5 唯一索引，捕获 DuplicateKeyException 幂等容忍）
- * 2. 结构化总结写入 ai_summary_result（video_md5 唯一索引物理防重兜底）
- * 3. 主表状态更新为 SUCCESS，并同步 Redis 状态缓存
+ * 1. 逐字稿写入 video_transcription（捕获唯一键冲突时核验是否被逻辑删除行占用，必要时原子复活，杜绝空壳成功任务）；
+ * 2. 结构化总结写入 ai_summary_result（按 video_md5 + goal_digest 复合唯一键防重与复活兜底）；
+ * 3. 主表通过 CAS 条件更新为 SUCCESS（不覆盖并发切换的新目标），并原子释放所属活动锁。
  */
 @Slf4j
 @Service
@@ -42,77 +42,124 @@ public class AnalysisResultWriter {
         markTaskSuccess(task);
     }
 
-    public void markTaskSuccess(VideoTaskRecord task) {
+    public boolean markTaskSuccess(VideoTaskRecord task) {
         LocalDateTime now = LocalDateTime.now();
-        task.setStatus(TaskStatusEnum.SUCCESS.getCode());
-        task.setUpdateTime(now);
-        task.setErrorMsg(null);
-        // MyBatis-Plus updateById 默认忽略 null 字段，无法把历史失败留下的 error_msg 清空，
-        // 因此这里用 LambdaUpdateWrapper 显式 set(error_msg, null)，保证成功后不再显示旧错误。
-        taskRecordMapper.update(null, new LambdaUpdateWrapper<VideoTaskRecord>()
-                .eq(VideoTaskRecord::getId, task.getId())
-                .set(VideoTaskRecord::getStatus, TaskStatusEnum.SUCCESS.getCode())
-                .set(VideoTaskRecord::getUserGoal, task.getUserGoal())
-                .set(VideoTaskRecord::getGoalDigest, task.getGoalDigest())
-                .set(VideoTaskRecord::getErrorMsg, null)
-                .set(VideoTaskRecord::getUpdateTime, now));
+        UpdateWrapper<VideoTaskRecord> wrapper = new UpdateWrapper<VideoTaskRecord>()
+                .eq("id", task.getId());
+        if (task.getGoalDigest() != null && !task.getGoalDigest().isBlank()) {
+            wrapper.and(w -> w.isNull("goal_digest")
+                    .or().eq("goal_digest", task.getGoalDigest()));
+        }
+        int rows = taskRecordMapper.update(null, wrapper
+                .set("status", TaskStatusEnum.SUCCESS.getCode())
+                .set("user_goal", task.getUserGoal())
+                .set("goal_digest", task.getGoalDigest())
+                .set("error_msg", null)
+                .set("update_time", now));
+        if (rows > 0) {
+            task.setStatus(TaskStatusEnum.SUCCESS.getCode());
+            task.setUpdateTime(now);
+            task.setErrorMsg(null);
+            return true;
+        }
+        return false;
     }
 
     @Transactional
     public void saveTranscriptionIfAbsent(VideoTaskRecord task, String transcript) {
-        VideoTranscription existing = transcriptionMapper.selectOne(
-                new LambdaQueryWrapper<VideoTranscription>()
-                        .eq(VideoTranscription::getVideoMd5, task.getVideoMd5())
-                        .last("LIMIT 1"));
+        VideoTranscription existing = findActiveTranscription(task.getVideoMd5());
         if (existing != null) {
             log.info("transcription_already_exists videoMd5={} taskId={}", task.getVideoMd5(), task.getId());
             return;
         }
+        String safeTranscript = transcript == null ? "" : transcript;
+        int wordCount = safeTranscript.length();
         try {
             transcriptionMapper.insert(VideoTranscription.builder()
                     .taskId(task.getId())
                     .videoMd5(task.getVideoMd5())
-                    .transcriptionContent(transcript)
-                    .wordCount(transcript == null ? 0 : transcript.length())
+                    .transcriptionContent(safeTranscript)
+                    .wordCount(wordCount)
                     .createTime(LocalDateTime.now())
                     .updateTime(LocalDateTime.now())
                     .isDeleted(0)
                     .build());
         } catch (DuplicateKeyException ex) {
-            log.warn("transcription_duplicate_key_ignored videoMd5={}", task.getVideoMd5());
+            // 若并发另一线程刚插入有效行则幂等放行；若唯一索引被历史软删行(is_deleted=1)占用则原子复活
+            if (findActiveTranscription(task.getVideoMd5()) == null) {
+                int revived = transcriptionMapper.reviveByVideoMd5(
+                        task.getId(), task.getVideoMd5(), safeTranscript, wordCount);
+                if (revived <= 0 && findActiveTranscription(task.getVideoMd5()) == null) {
+                    throw new IllegalStateException("逐字稿唯一键冲突且无法复活有效记录", ex);
+                }
+                log.info("transcription_revived_from_soft_deleted videoMd5={}", task.getVideoMd5());
+            } else {
+                log.warn("transcription_duplicate_key_ignored videoMd5={}", task.getVideoMd5());
+            }
         }
     }
 
     private void saveSummary(VideoTaskRecord task, SummaryResult summary) {
-        AiSummaryResult existing = summaryMapper.selectOne(
-                new LambdaQueryWrapper<AiSummaryResult>()
-                        .eq(AiSummaryResult::getVideoMd5, task.getVideoMd5())
-                        .eq(AiSummaryResult::getGoalDigest, task.getGoalDigest())
-                        .last("LIMIT 1"));
+        AiSummaryResult existing = findActiveSummary(task.getVideoMd5(), task.getGoalDigest());
         if (existing != null) {
             log.info("summary_already_exists videoMd5={} goalDigest={} taskId={}",
                     task.getVideoMd5(), task.getGoalDigest(), task.getId());
             return;
         }
+        String structuredJson = JSON.toJSONString(summary);
+        int tokenCost = summary.getTokenCost() == null ? 0 : summary.getTokenCost();
         try {
             summaryMapper.insert(AiSummaryResult.builder()
                     .taskId(task.getId())
                     .videoMd5(task.getVideoMd5())
                     .goalDigest(task.getGoalDigest())
-                    .structuredData(JSON.toJSONString(summary))
-                    .tokenCost(summary.getTokenCost() == null ? 0 : summary.getTokenCost())
+                    .structuredData(structuredJson)
+                    .tokenCost(tokenCost)
                     .createTime(LocalDateTime.now())
                     .updateTime(LocalDateTime.now())
                     .isDeleted(0)
                     .build());
         } catch (DuplicateKeyException ex) {
-            log.warn("summary_duplicate_key_ignored videoMd5={} goalDigest={}",
-                    task.getVideoMd5(), task.getGoalDigest());
+            if (findActiveSummary(task.getVideoMd5(), task.getGoalDigest()) == null) {
+                int revived = summaryMapper.reviveByVideoAndGoal(
+                        task.getId(), task.getVideoMd5(), task.getGoalDigest(), structuredJson, tokenCost);
+                if (revived <= 0 && findActiveSummary(task.getVideoMd5(), task.getGoalDigest()) == null) {
+                    throw new IllegalStateException("AI总结唯一键冲突且无法复活有效记录", ex);
+                }
+                log.info("summary_revived_from_soft_deleted videoMd5={} goalDigest={}",
+                        task.getVideoMd5(), task.getGoalDigest());
+            } else {
+                log.warn("summary_duplicate_key_ignored videoMd5={} goalDigest={}",
+                        task.getVideoMd5(), task.getGoalDigest());
+            }
         }
     }
 
+    private VideoTranscription findActiveTranscription(String videoMd5) {
+        return transcriptionMapper.selectOne(
+                new LambdaQueryWrapper<VideoTranscription>()
+                        .eq(VideoTranscription::getVideoMd5, videoMd5)
+                        .last("LIMIT 1"));
+    }
+
+    private AiSummaryResult findActiveSummary(String videoMd5, String goalDigest) {
+        return summaryMapper.selectOne(
+                new LambdaQueryWrapper<AiSummaryResult>()
+                        .eq(AiSummaryResult::getVideoMd5, videoMd5)
+                        .eq(AiSummaryResult::getGoalDigest, goalDigest)
+                        .last("LIMIT 1"));
+    }
+
     public void cacheSuccess(VideoTaskRecord task) {
+        cacheSuccess(task, task.getGoalDigest());
+    }
+
+    public void cacheSuccess(VideoTaskRecord task, String expectedOwnerOrGoal) {
         stateService.markSuccess(task.getId(), task.getVideoMd5(), task.getGoalDigest());
-        stateService.releaseActive(task.getId());
+        if (expectedOwnerOrGoal != null && !expectedOwnerOrGoal.isBlank()) {
+            stateService.releaseActiveIfOwned(task.getId(), expectedOwnerOrGoal);
+        } else {
+            stateService.releaseActive(task.getId());
+        }
     }
 }

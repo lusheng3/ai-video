@@ -45,11 +45,41 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
     @Override
     public SummaryResult summarize(String transcript, String userGoal) {
         AppProperties.LlmProps llm = appProperties.getAi().getLlm();
-        return retry.execute("llm-summarize", () -> doSummarize(llm, transcript, userGoal));
+        String safeTranscript = transcript == null ? "" : transcript;
+        if (safeTranscript.length() <= SummaryPromptBuilder.SINGLE_PASS_MAX_CHARS) {
+            String userPrompt = SummaryPromptBuilder.buildUserPrompt(safeTranscript, userGoal);
+            return retry.execute("llm-summarize", () -> doSummarizeWithPrompt(llm, userPrompt));
+        }
+
+        // 超长视频逐字稿（> 24,000 字）：启用 Map-Reduce 分层摘要，避免暴力截断丢失视频后半段核心内容
+        List<String> chunks = SummaryPromptBuilder.splitTranscriptIntoChunks(
+                safeTranscript, SummaryPromptBuilder.MAP_CHUNK_MAX_CHARS);
+        log.info("llm_map_reduce_started totalChars={} chunks={}", safeTranscript.length(), chunks.size());
+
+        List<SummaryResult> partialSummaries = new ArrayList<>(chunks.size());
+        int totalTokens = 0;
+        for (int i = 0; i < chunks.size(); i++) {
+            String chunkPrompt = SummaryPromptBuilder.buildUserPrompt(chunks.get(i), userGoal);
+            int partIndex = i + 1;
+            SummaryResult part = retry.execute(
+                    "llm-summarize-map-" + partIndex,
+                    () -> doSummarizeWithPrompt(llm, chunkPrompt));
+            partialSummaries.add(part);
+            totalTokens += part.getTokenCost() == null ? 0 : part.getTokenCost();
+        }
+
+        String reducePrompt = SummaryPromptBuilder.buildReducePrompt(partialSummaries, userGoal);
+        SummaryResult merged = retry.execute(
+                "llm-summarize-reduce",
+                () -> doSummarizeWithPrompt(llm, reducePrompt));
+        totalTokens += merged.getTokenCost() == null ? 0 : merged.getTokenCost();
+        merged.setTokenCost(totalTokens);
+        log.info("llm_map_reduce_completed chunks={} totalTokens={}", chunks.size(), totalTokens);
+        return merged;
     }
 
-    private SummaryResult doSummarize(AppProperties.LlmProps llm, String transcript, String userGoal) {
-        String requestJson = buildRequestJson(llm, transcript, userGoal);
+    private SummaryResult doSummarizeWithPrompt(AppProperties.LlmProps llm, String userPrompt) {
+        String requestJson = buildRequestJsonFromPrompt(llm, userPrompt);
         Request request = new Request.Builder()
                 .url(normalizeBaseUrl(llm.getBaseUrl()) + "/chat/completions")
                 .header("Authorization", "Bearer " + llm.getApiKey())
@@ -77,9 +107,13 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
     }
 
     String buildRequestJson(AppProperties.LlmProps llm, String transcript, String userGoal) {
+        return buildRequestJsonFromPrompt(llm, SummaryPromptBuilder.buildUserPrompt(transcript, userGoal));
+    }
+
+    private String buildRequestJsonFromPrompt(AppProperties.LlmProps llm, String userPrompt) {
         List<Map<String, String>> messages = new ArrayList<>();
         messages.add(Map.of("role", "system", "content", SummaryPromptBuilder.SYSTEM_PROMPT));
-        messages.add(Map.of("role", "user", "content", SummaryPromptBuilder.buildUserPrompt(transcript, userGoal)));
+        messages.add(Map.of("role", "user", "content", userPrompt));
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("model", llm.getModel());
@@ -108,7 +142,8 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
         try {
             result = JSON.parseObject(jsonContent, SummaryResult.class);
         } catch (RuntimeException ex) {
-            throw new AiClientException("LLM 输出的 JSON 无法解析: " + truncate(jsonContent), false, null, ex);
+            // 模型采样偶发格式抖动或输出截断允许退避重试一次，不立即判为永久失败
+            throw new AiClientException("LLM 输出的 JSON 无法解析: " + truncate(jsonContent), true, null, ex);
         }
         if (result == null) {
             throw new AiClientException("LLM 输出 JSON 为空", false, null, null);

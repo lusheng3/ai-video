@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 580" width="1200" height="580">
+  <defs>
+    <linearGradient id="dBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b0f17"/>
+      <stop offset="100%" stop-color="#141a27"/>
+    </linearGradient>
+    <marker id="dArrB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
+    </marker>
+    <marker id="dArrG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <marker id="dArrR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171"/>
+    </marker>
+    <marker id="dArrA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="580" rx="16" fill="url(#dBg)" stroke="#263145" stroke-width="2"/>
+  <text x="38" y="44" fill="#f0f4f8" font-size="21" font-weight="700" font-family="system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif">MySQL 4 表垂直拆分索引设计 &amp; 任务全生命周期状态机自愈闭环</text>
+  <text x="38" y="68" fill="#8b94a7" font-size="13" font-family="system-ui, 'PingFang SC', sans-serif">剥离万字 LONGTEXT 与多目标 JSON 保护主表 Buffer Pool 命中率，配合双分布式巡检 Job 消除一切中间态卡死</text>
+
+  <!-- Left Half: Vertical Sharding Schema -->
+  <rect x="36" y="94" width="554" height="452" rx="12" fill="#161e2e" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="56" y="124" fill="#60a5fa" font-size="15.5" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">1. 垂直分表与联合/唯一索引设计 (Flyway 自动迁移)</text>
+
+  <!-- Table 1: user_info -->
+  <rect x="56" y="144" width="244" height="122" rx="8" fill="#1e293b" stroke="#475569"/>
+  <text x="70" y="168" fill="#38bdf8" font-size="13" font-weight="700" font-family="Consolas, monospace">user_info (用户主表)</text>
+  <text x="70" y="190" fill="#cbd5e1" font-size="11.5" font-family="Consolas, monospace">PK: id (BIGINT)</text>
+  <text x="70" y="210" fill="#fbbf24" font-size="11.5" font-family="Consolas, monospace">UK: uk_username (username)</text>
+  <text x="70" y="230" fill="#94a3b8" font-size="11.5" font-family="Consolas, monospace">password_hash (PBKDF2+Salt)</text>
+  <text x="70" y="250" fill="#34d399" font-size="11.5" font-family="Consolas, monospace">account_type TINYINT (0/1)</text>
+
+  <!-- Table 2: video_task_record -->
+  <rect x="316" y="144" width="254" height="172" rx="8" fill="#1e293b" stroke="#3b82f6"/>
+  <text x="330" y="168" fill="#60a5fa" font-size="13" font-weight="700" font-family="Consolas, monospace">video_task_record (轻量主表)</text>
+  <text x="330" y="190" fill="#cbd5e1" font-size="11.5" font-family="Consolas, monospace">PK: id · user_id · video_md5</text>
+  <text x="330" y="210" fill="#cbd5e1" font-size="11.5" font-family="Consolas, monospace">user_goal · goal_digest · status</text>
+  <text x="330" y="234" fill="#34d399" font-size="11" font-family="Consolas, monospace">IDX (user_id, create_time)</text>
+  <text x="330" y="252" fill="#94a3b8" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">→ 历史列表查询天然有序免 filesort</text>
+  <text x="330" y="274" fill="#fbbf24" font-size="11" font-family="Consolas, monospace">IDX (status, create_time)</text>
+  <text x="330" y="292" fill="#94a3b8" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">→ 支撑定时自愈任务极速捞取卡死单</text>
+
+  <!-- Table 3: video_transcription -->
+  <rect x="56" y="286" width="244" height="142" rx="8" fill="#1e293b" stroke="#10b981"/>
+  <text x="70" y="310" fill="#34d399" font-size="13" font-weight="700" font-family="Consolas, monospace">video_transcription</text>
+  <text x="70" y="330" fill="#94a3b8" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">（垂直剥离万字大字段明细表）</text>
+  <text x="70" y="354" fill="#fbbf24" font-size="11.5" font-family="Consolas, monospace">UK: uk_transcription_md5</text>
+  <text x="70" y="376" fill="#cbd5e1" font-size="11.5" font-family="Consolas, monospace">transcription_content LONGTEXT</text>
+  <text x="70" y="398" fill="#94a3b8" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">全平台相同视频仅存 1 份逐字稿，</text>
+  <text x="70" y="416" fill="#94a3b8" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">彻底保护主表行宽与列表分页性能</text>
+
+  <!-- Table 4: ai_summary_result -->
+  <rect x="316" y="332" width="254" height="142" rx="8" fill="#1e293b" stroke="#a855f7"/>
+  <text x="330" y="356" fill="#c084fc" font-size="13" font-weight="700" font-family="Consolas, monospace">ai_summary_result</text>
+  <text x="330" y="376" fill="#94a3b8" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">（垂直剥离多目标 JSON 产物表）</text>
+  <text x="330" y="400" fill="#fbbf24" font-size="11.5" font-family="Consolas, monospace">UK: (video_md5, goal_digest)</text>
+  <text x="330" y="422" fill="#cbd5e1" font-size="11" font-family="Consolas, monospace">structured_data JSON · token_cost</text>
+  <text x="330" y="444" fill="#94a3b8" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">JSON 列免频繁 DDL，复合唯一键</text>
+  <text x="330" y="462" fill="#94a3b8" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">支持同视频任意多目标分析结果共存</text>
+
+  <text x="56" y="510" fill="#94a3b8" font-size="12" font-family="system-ui, 'PingFang SC', sans-serif">规范：全表统一 TINYINT 状态码、DATETIME(3) 毫秒精度时间戳，杜绝 VARCHAR 存枚举。</text>
+
+  <!-- Right Half: Full Task State Machine & Self-Healing Loops -->
+  <rect x="614" y="94" width="550" height="452" rx="12" fill="#161e2e" stroke="#10b981" stroke-width="1.5"/>
+  <text x="634" y="124" fill="#34d399" font-size="15.5" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">2. 任务全生命周期状态机 (TaskStatusEnum) 与自愈回路</text>
+
+  <!-- State 5: MERGING -->
+  <rect x="644" y="156" width="144" height="54" rx="10" fill="#2d1f3d" stroke="#c084fc" stroke-width="1.5"/>
+  <text x="664" y="180" fill="#e9d5ff" font-size="13" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">5 · MERGING</text>
+  <text x="664" y="198" fill="#c084fc" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">Staging 合并校验中</text>
+
+  <line x1="788" y1="183" x2="848" y2="183" stroke="#34d399" stroke-width="2" marker-end="url(#dArrG)"/>
+  <text x="795" y="175" fill="#34d399" font-size="10.5" font-family="system-ui, 'PingFang SC', sans-serif">MD5对拍通过</text>
+
+  <!-- State 0: UPLOADED -->
+  <rect x="852" y="156" width="156" height="54" rx="10" fill="#1e293b" stroke="#60a5fa" stroke-width="1.5"/>
+  <text x="872" y="180" fill="#93c5fd" font-size="13" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">0 · UPLOADED</text>
+  <text x="872" y="198" fill="#94a3b8" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">视频已归档待分析</text>
+
+  <!-- Submit to State 1: QUEUED -->
+  <line x1="930" y1="210" x2="930" y2="262" stroke="#60a5fa" stroke-width="2" marker-end="url(#dArrB)"/>
+  <text x="940" y="240" fill="#60a5fa" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">/submit (SyncSend OK)</text>
+
+  <rect x="852" y="266" width="156" height="54" rx="10" fill="#2b2516" stroke="#fbbf24" stroke-width="1.5"/>
+  <text x="872" y="290" fill="#fde68a" font-size="13" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">1 · QUEUED</text>
+  <text x="872" y="308" fill="#fbbf24" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">MQ 排队等待消费</text>
+
+  <!-- MQ Send Rollback Arrow -->
+  <path d="M 852 284 Q 815 240 852 198" fill="none" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#dArrA)"/>
+  <text x="760" y="246" fill="#fbbf24" font-size="10.5" font-family="system-ui, 'PingFang SC', sans-serif">MQ投递异常回滚</text>
+
+  <!-- Consumer to State 2: PROCESSING -->
+  <line x1="930" y1="320" x2="930" y2="368" stroke="#60a5fa" stroke-width="2" marker-end="url(#dArrB)"/>
+  <text x="940" y="348" fill="#60a5fa" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">消费者抢锁接手</text>
+
+  <rect x="852" y="372" width="156" height="54" rx="10" fill="#1b2e4b" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="866" y="396" fill="#7dd3fc" font-size="13" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">2 · PROCESSING</text>
+  <text x="866" y="414" fill="#38bdf8" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">抽音转写与总结中</text>
+
+  <!-- Final States: 3 SUCCESS & 4 FAILED -->
+  <rect x="974" y="468" width="164" height="56" rx="10" fill="#142e22" stroke="#10b981" stroke-width="2"/>
+  <text x="994" y="492" fill="#34d399" font-size="13.5" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">3 · SUCCESS</text>
+  <text x="994" y="512" fill="#a7f3d0" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">事务落库 · 可换目标重跑</text>
+
+  <rect x="644" y="468" width="164" height="56" rx="10" fill="#2c161b" stroke="#ef4444" stroke-width="2"/>
+  <text x="658" y="492" fill="#f87171" font-size="13.5" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">4 · FAILED</text>
+  <text x="658" y="512" fill="#fecaca" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">明确终态 · 携带 errorMsg</text>
+
+  <line x1="970" y1="426" x2="1036" y2="464" stroke="#34d399" stroke-width="2" marker-end="url(#dArrG)"/>
+  <line x1="886" y1="426" x2="768" y2="464" stroke="#f87171" stroke-width="2" marker-end="url(#dArrR)"/>
+  <text x="772" y="452" fill="#f87171" font-size="10.5" font-family="system-ui, 'PingFang SC', sans-serif">401快速失败 / DLQ死信</text>
+
+  <!-- Self-healing Recovery Box -->
+  <rect x="640" y="266" width="184" height="146" rx="8" fill="#1c2333" stroke="#8b5cf6" stroke-dasharray="4 3"/>
+  <text x="652" y="290" fill="#c084fc" font-size="12" font-weight="700" font-family="system-ui, 'PingFang SC', sans-serif">双巡检自愈守护</text>
+  <text x="652" y="312" fill="#94a3b8" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">• UploadReconciliationJob</text>
+  <text x="658" y="330" fill="#94a3b8" font-size="10.5" font-family="system-ui, 'PingFang SC', sans-serif">校准超时 5→0 或 5→4</text>
+  <text x="652" y="354" fill="#94a3b8" font-size="11" font-family="system-ui, 'PingFang SC', sans-serif">• AnalysisRecoveryJob</text>
+  <text x="658" y="372" fill="#94a3b8" font-size="10.5" font-family="system-ui, 'PingFang SC', sans-serif">活动锁失联的 1/2→4</text>
+  <text x="652" y="396" fill="#34d399" font-size="10.5" font-family="system-ui, 'PingFang SC', sans-serif">绝无“永久转圈”僵尸单！</text>
+
+  <line x1="716" y1="210" x2="716" y2="262" stroke="#c084fc" stroke-width="1.5" stroke-dasharray="3 3"/>
+  <line x1="716" y1="412" x2="716" y2="464" stroke="#f87171" stroke-width="1.5" stroke-dasharray="3 3" marker-end="url(#dArrR)"/>
+</svg>

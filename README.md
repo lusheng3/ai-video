@@ -1,112 +1,191 @@
-# DoVideo AI
+<div align="center">
+  <h1>🎬 DoVideo AI — 高并发异步长视频解析平台</h1>
+  <p>
+    <strong>把 GB 级视频上传、长耗时音视频转写、高并发防重与第三方 AI 抖动收敛为一条可恢复、可观测的分布式异步链路</strong>
+  </p>
+  <p>
+    <a href="https://github.com/lusheng3/ai-video/stargazers"><img src="https://img.shields.io/github/stars/lusheng3/ai-video?style=flat-square&amp;color=4f8cff" alt="GitHub Stars"></a>
+    <img src="https://img.shields.io/badge/Java-21-E76F00?style=flat-square&amp;logo=openjdk&amp;logoColor=white" alt="Java 21">
+    <img src="https://img.shields.io/badge/Spring%20Boot-3.5.9-6DB33F?style=flat-square&amp;logo=springboot&amp;logoColor=white" alt="Spring Boot 3.5.9">
+    <img src="https://img.shields.io/badge/Vue-3.5-42B883?style=flat-square&amp;logo=vuedotjs&amp;logoColor=white" alt="Vue 3">
+    <img src="https://img.shields.io/badge/RocketMQ-5.3.4-D77310?style=flat-square&amp;logo=apacherocketmq&amp;logoColor=white" alt="RocketMQ 5.3.4">
+    <img src="https://img.shields.io/badge/Redis-7.4%20%2B%20Redisson-DC382D?style=flat-square&amp;logo=redis&amp;logoColor=white" alt="Redis 7.4">
+    <img src="https://img.shields.io/badge/MinIO-S3%20Private-C72E49?style=flat-square&amp;logo=minio&amp;logoColor=white" alt="MinIO">
+    <img src="https://img.shields.io/badge/MySQL-8%20%2B%20Flyway-4479A1?style=flat-square&amp;logo=mysql&amp;logoColor=white" alt="MySQL 8">
+    <img src="https://img.shields.io/badge/Tests-74%20Passed-2ecc71?style=flat-square" alt="74 Unit Tests Passed">
+  </p>
+</div>
 
-面向长视频内容理解的全栈项目。项目重点不是单纯调用大模型，而是把大文件上传、长耗时任务、重复请求、MQ 重复投递和第三方 API 抖动处理成一条可恢复、可观测的异步链路。
+---
 
-## 核心能力
+## 📌 项目简介
 
-- 5 MB 分片上传、断点续传和同用户秒传
-- 分片 MD5 校验与合并后完整文件 MD5 对拍
-- 完整 MD5 验证通过后才允许内容级对象复用
-- Redis `SET NX` 请求幂等，拦截同一上传任务的并发分析提交
-- Redisson WatchDog 分布式锁，防止多消费者同时处理相同内容
-- 转录按 `videoMd5` 复用，总结按 `videoMd5 + goalDigest` 隔离
-- RocketMQ 异步削峰、失败重试和死信兜底
-- SSE 阶段推送，断线后支持轮询降级
-- Redis Hash + Lua 令牌桶限流
-- Actuator + Prometheus 业务指标
-- Flyway 数据库迁移
+在课程回放、技术讲座与长访谈场景中，核心工程瓶颈往往不在调用一次大模型本身，而在于**弱网下 GB 级大文件传输易中断、音视频分离与语音转写耗时长达数分钟阻塞 Web 线程、用户重复点击或消息重投导致成倍烧掉算力与 Token 预算、以及数据库/第三方接口瞬时抖动引发的数据不一致**。
 
-## 系统架构
+**DoVideo AI** 围绕上述真实痛点构建全栈闭环，重点打磨高可靠 Java 后端架构：
 
-```text
-Vue 3
-  |
-  | HTTP / SSE
-  v
-Spring Boot API
-  |        \
-  |         \ Redis
-  |          - 登录会话
-  |          - 活动任务 Key
-  |          - 状态快照
-  |          - 分布式锁
-  |          - 令牌桶
-  |
-  +--> MySQL
-  |     - 用户
-  |     - 视频任务
-  |     - 逐字稿
-  |     - 目标级分析结果
-  |
-  +--> MinIO
-  |     - 视频对象
-  |     - 临时分片
-  |
-  +--> RocketMQ
-        - video-analysis-topic
-        - DLQ
-          |
-          v
-       VideoAnalysisConsumer
-       - Redisson 目标锁
-       - Redisson 内容锁
-       - ASR
-       - LLM
-       - 结果落库
+- **稳健接入与安全归档**：前端 Web Worker 增量指纹 + 5 MB 分片 3 并发断点续传；服务端 64 KB 流式校验单片 MD5（零堆内存膨胀），先按用户隔离落盘 `temp_chunks/{userId}/{md5}/`、合成至暂存区 `staging/{taskId}/` 流式对拍完整文件 MD5，通过后才转正归档或跨用户复用底层对象，彻底杜绝伪造 MD5 越权秒传与并发覆盖误删。
+- **极速异步削峰**：通过 **RocketMQ** 剥离重算力解析链路，同步阻塞 `3s ~ 60s+` 的任务提交接口压缩至平均 **`15.46 ms`**（JMeter 实测）。
+- **四层防重、CAS 状态机与双粒度锁**：入口 `SET NX` 携带唯一 `ownerToken` 抢占活动锁并通过 Lua 脚本原子比对释放 → 消费者 Redisson WatchDog **目标锁 + 内容锁**（ASR 转写完立即提前释放内容锁，多目标 LLM 总结并行执行）→ **阶段/分段级 Redis Checkpoint** → 全链路 **CAS 条件状态更新 + MySQL 复合唯一索引与软删记录复活兜底**，杜绝迟到死信或旧目标重试覆盖新状态。
+- **长视频无损总结与实时观测**：Java 21 虚拟线程异步排流 + FFmpeg 硬超时抽音分段转写；超长逐字稿（`> 2.4 万字`）自动切换 **Map-Reduce 分层归纳**保留全片时间轴章节；前端基于 **`fetch` SSE + Redis Pub/Sub 跨实例广播**实时展示细粒度进度，断线自动降级 3 秒短轮询。
+
+---
+
+## 🏗️ 一、系统整体架构与全链路时序
+
+<p align="center">
+  <img src="docs/images/banner-architecture.svg" alt="DoVideo AI 系统架构全景图" width="100%">
+</p>
+
+### 端到端异步提交与断点恢复交互时序
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User as 用户 / Vue 3 工作台
+    participant API as Spring Boot API
+    participant Redis as Redis 7 / Redisson
+    participant MinIO as MinIO 私有存储
+    participant MQ as RocketMQ 5.3
+    participant Worker as VideoAnalysisConsumer
+    participant AI as FFmpeg + ASR + LLM
+    participant DB as MySQL 8 (垂直分表)
+
+    User->>API: 1. 分片预检 /check & 3并发上传 /chunk
+    API->>MinIO: 64KB流式验MD5 → 写入 temp_chunks/{uid}/{md5}/{idx}
+    API->>Redis: SADD upload:task:{uid}:{md5} (24h TTL)
+    User->>API: 2. 触发合并 POST /api/upload/merge
+    API->>MinIO: composeObject 至 staging/{taskId} → 流式复算完整 MD5 对拍
+    API->>MinIO: 校验通过转正 videos/{md5}/ (或跨用户零拷贝复用)
+    API->>DB: 更新状态 UPLOADED(0)
+
+    User->>API: 3. 提交目标分析 POST /api/analysis/submit
+    API->>Redis: Lua 令牌桶限流 (Redis TIME / 本地降级) + SET NX activeKey
+    API->>MQ: SyncSend 投递任务消息 (RT ≈ 15.5ms)
+    API-->>User: HTTP 202 Accepted (前端建立 Fetch SSE 订阅)
+
+    MQ->>Worker: 4. 异步拉取消息
+    Worker->>Redis: 获取目标锁 lock:analysis:{md5}:{goal} & 内容锁 lock:analysis-content:{md5}
+    alt 首次解析该视频内容
+        Worker->>AI: 虚拟线程排流抽音 + 300s 切片 ASR (每段写 Redis Checkpoint)
+        Worker->>DB: 落库 video_transcription (UNIQUE md5)
+    end
+    Worker->>Redis: 提前释放内容锁 (允许其他 userGoal 并行总结)
+    alt 未命中 Summary Checkpoint
+        Worker->>AI: 短稿单轮 / 超长稿 Map-Reduce 分层总结 (1s→2s→4s+Jitter)
+        Worker->>Redis: 预写 checkpoint:summary:{md5}:{goal} (防写库失败重烧 Token)
+    end
+    Worker->>DB: 事务写入 ai_summary_result + 标记 SUCCESS(3)
+    Worker->>Redis: Pub/Sub 广播 COMPLETED 事件 & 释放锁
+    Redis-->>User: SSE 实时推送 100% 终态与结构化报告
 ```
 
-## 幂等设计
+---
 
-请求提交、消费者执行和最终落库使用不同机制，不能互相替代。
+## 🖥️ 二、前端可视化工作台预览
 
-```text
-用户重复上传同一视频
-  -> /api/upload/check
-  -> 同用户已完成记录
-  -> deduplicated=true
+> 前端已内置真实课程样本演示模式，启动前端后访问 `http://127.0.0.1:5173/?demo`（或点击登录页右上角「免后端演示预览」）即可免装中间件直接交互体验。
 
-用户狂点“开始分析”
-  -> analysis:active:task:{taskId} SET NX
-  -> 只有一个请求投递 MQ
+### 1. 分片断点续传、秒传预检与 SSE 实时进度队列
 
-MQ 重复投递
-  -> lock:analysis:{videoMd5}:{goalDigest}
-  -> 同目标只允许一个消费者执行
+<p align="center">
+  <img src="docs/images/workbench-upload-tasks.svg" alt="分片上传与实时任务进度列表预览" width="100%">
+</p>
 
-不同目标并发分析
-  -> lock:analysis-content:{videoMd5}
-  -> ASR 只执行一次，多个目标复用逐字稿
+### 2. 目标驱动结构化总结、时间轴章节、逐字稿与 5 分钟预签名防盗链回放
 
-最终重复写入
-  -> video_transcription UNIQUE(video_md5)
-  -> ai_summary_result UNIQUE(video_md5, goal_digest)
-```
+<p align="center">
+  <img src="docs/images/workbench-analysis-result.svg" alt="结构化分析结果与预签名视频回放预览" width="100%">
+</p>
 
-同一条上传任务同一时间只允许一个分析目标运行。分析完成后，可以继续提交其他目标；不同目标共享逐字稿，但各自保存结构化结果。
+---
 
-## 技术栈
+## 🔍 三、六大核心模块架构细节深解
 
-| 层次 | 技术 |
-|---|---|
-| 后端 | Java 21、Spring Boot 3.5、MyBatis-Plus |
-| 前端 | Vue 3、Vite |
-| 消息 | RocketMQ 5.3 |
-| 缓存和锁 | Redis 7、Redisson |
-| 对象存储 | MinIO |
-| 数据库 | MySQL 8、Flyway |
-| AI | OpenAI 兼容 ASR / Chat Completions 接口 |
-| 监控 | Spring Boot Actuator、Micrometer、Prometheus |
-| 测试 | JUnit 5、Mockito、JMeter |
+### 1. 大文件分片续传、Staging 暂存隔离合并与防哈希欺骗归档
 
-## 本地启动
+<p align="center">
+  <img src="docs/images/upload-staging-flow.svg" alt="大文件分片断点续传与Staging安全合并流程图" width="100%">
+</p>
 
-### 1. 环境
+- **为什么跨用户不能仅凭 MD5 直接秒传？** 若客户端仅提交一个他人视频的 32 位 MD5 就直接返回 `fileUrl`，攻击者可构造已知哈希越权读取他人私有视频。因此系统严格限制：**仅同用户已归档视频直接秒传；跨用户必须真实上传分片，经服务端完整流式 MD5 对拍一致后，才在底层静默复用已有对象并清理暂存副本**。
+- **为什么合并必须先写 `staging/{taskId}/` 而非直写 `videos/{md5}/`？** 防止并发上传同名文件或伪造分片合并失败回滚时覆盖、误删其他用户已归档的正常视频；`temp_chunks/` 与 `staging/` 均挂载 MinIO 1 天自动过期 Lifecycle 规则兜底物理清理。
 
-- JDK 21
-- Maven 3.9+
-- Node.js 20+
-- Docker Desktop
-- FFmpeg / FFprobe，真实 ASR 模式需要
+---
+
+### 2. 四层幂等防重体系与 JMeter 高并发压测实证
+
+<p align="center">
+  <img src="docs/images/idempotency-benchmark.svg" alt="四层幂等防重与JMeter压测结果看板" width="100%">
+</p>
+
+| 防线层级 | 核心机制与 Redis / DB Key | 拦截场景与确定性行为 |
+| :--- | :--- | :--- |
+| **L1 入口活动锁** | `analysis:active:task:{taskId}` (`SET NX`, 6h TTL) | 拦截前端弱网重复点击或恶意刷单：50 并发线程同时提交，**仅 1 个返回 `202` 投递 MQ，49 个毫秒级返回 `409`**；MQ 发送失败立即回滚。 |
+| **L2 双粒度分布式锁** | `lock:analysis:{md5}:{goal}` + `lock:analysis-content:{md5}` | 拦截 MQ At-Least-Once 重复投递与跨任务同内容并发，保证同目标只算一次、同内容 ASR 只跑一次。 |
+| **L3 阶段/分段 Checkpoint** | `checkpoint:asr-segments:{md5}` + `checkpoint:summary:{md5}:{goal}` | 拦截写库瞬时故障或末段转写抖动导致的重试放大，直接从 Redis 恢复中间产物，**0 重复 Token 计费**。 |
+| **L4 唯一约束兜底** | `uk_transcription_md5` + `uk_summary_video_goal(md5, goal)` | 极端缓存与锁同时失效时，由 InnoDB B+ 树拒绝重复插入，捕获 `DuplicateKeyException` 幂等收敛。 |
+
+---
+
+### 3. 双粒度 WatchDog 锁并行协同 & 三级故障容错链路
+
+<p align="center">
+  <img src="docs/images/dual-lock-checkpoint-flow.svg" alt="双粒度分布式锁并行时序与阶段级Checkpoint恢复图" width="100%">
+</p>
+
+- **细粒度提前释放锁（缩短多目标尾延迟）**：当同一课程视频被并发提问“提炼期末考点”与“梳理公式推导”两个不同目标时，`contentLock` 保证耗时的 FFmpeg + ASR 只跑一遍；**逐字稿落库瞬间立即释放 `contentLock`**，使两个目标的大模型总结得以完全并行执行。
+- **彻底解决“抢锁失败直接 `return` 导致丢单卡死”隐患**：若等待 120 秒仍未抢到目标锁且尚无结果，消费者主动抛出异常交由 RocketMQ 阶梯延迟重投（最多 3 次），绝不静默吞掉消息留下永久 `QUEUED` 任务。
+
+---
+
+### 4. Redis Hash + Lua 单点时钟惰性令牌桶 & 本地内存容灾降级
+
+<p align="center">
+  <img src="docs/images/token-bucket-lua-flow.svg" alt="Redis Lua单点时钟令牌桶与本地内存降级图" width="100%">
+</p>
+
+- **消除多节点时钟漂移**：Lua 脚本内部调用 `redis.call('TIME')` 获取 Redis 单点微秒时钟换算毫秒，避免多台 Spring Boot 应用服务器因 NTP 时钟偏差导致令牌透支或停滞。
+- **VIP 差异化配额与故障自动降级**：切面自动识别 `account_type`（普通用户 `1 req/s, cap=5`；VIP `5 req/s, cap=20`）；当 Redis 发生网络抖动或宕机时，`RateLimitAspect` 自动捕获异常并无缝切换至进程内 `ConcurrentHashMap<Key, LocalTokenBucket>`，兼顾核心链路高可用与下游算力成本底线。
+
+---
+
+### 5. 多实例水平扩容下的 Fetch SSE 跨节点广播 & 3 秒轮询自动降级
+
+<p align="center">
+  <img src="docs/images/sse-pubsub-fallback.svg" alt="多实例Fetch SSE跨节点广播与3秒轮询降级图" width="100%">
+</p>
+
+- **跨实例无状态推送**：在多节点部署下，浏览器 SSE 连接可能落在实例 B，而 MQ 任务由实例 A 消费。`TaskEventService` 先写入 `video:stage:{taskId}` 快照，再通过 Redis Pub/Sub `dovideo:task-events` 广播至全集群实例，无需网关配置粘性会话（Sticky Session）。
+- **建连防竞态与弱网降级**：订阅时严格遵循“先注册本地订阅表，后补发首帧快照”，杜绝建连瞬间刚好完成导致的终态丢失；前端采用 `fetch` 流式读取携带 `Authorization` 头，连续 5 次退避重连失败后自动降级为 3 秒轮询。
+
+---
+
+### 6. 长视频安全抽音切段 & 超长逐字稿 Map-Reduce 分层总结流水线
+
+<p align="center">
+  <img src="docs/images/map-reduce-llm-pipeline.svg" alt="长视频安全抽音与Map-Reduce分层总结流水线图" width="100%">
+</p>
+
+- **根治子进程流阻塞导致的 WatchDog 无限续期死锁**：`AudioExtractionService` 使用 **Java 21 虚拟线程（`Thread.ofVirtual()`）** 异步吸干 FFmpeg 标准输出流（64 KB 截断缓冲），主线程执行严格超时 `waitFor` 并在超时后立即 `destroyForcibly()` 强杀子进程。
+- **超长逐字稿无损总结**：常规视频（`≤ 24,000` 字）单轮直出；2 小时以上高密度课程（`> 24,000` 字）自动按自然段落切分 `18,000` 字窗口执行 **Map-Reduce 二阶段归纳**，完整保留后半节课重点与全局章节时间戳。
+
+---
+
+### 7. MySQL 4 表垂直拆分索引设计 & 任务全生命周期自愈状态机
+
+<p align="center">
+  <img src="docs/images/db-vertical-sharding-state.svg" alt="MySQL垂直分表设计与任务状态机自愈闭环图" width="100%">
+</p>
+
+---
+
+## 🚀 四、本地快速启动
+
+### 1. 环境要求
+
+- **JDK 21**、**Maven 3.9+**、**Node.js 20+**、**Docker Desktop**
+- 可选：**FFmpeg / FFprobe**（仅在关闭 Mock 模式调用真实音频提取与 ASR 时需要）
 
 ### 2. 启动中间件
 
@@ -114,40 +193,25 @@ MQ 重复投递
 docker compose up -d
 ```
 
-默认端口：
+| 组件 | 默认本地地址 | 说明 |
+| :--- | :--- | :--- |
+| **MySQL 8** | `127.0.0.1:13306` | 数据库 `dovideo_ai`（Flyway 启动自动创建基表并执行增量迁移） |
+| **Redis 7** | `127.0.0.1:16379` | 开启 AOF `everysec` 持久化 |
+| **MinIO API / Console** | `http://127.0.0.1:9000` / `:9001` | 自动创建私有桶并挂载 `temp_chunks/`、`staging/` 1 天过期清理规则 |
+| **RocketMQ 5.3.4** | `127.0.0.1:9876` | NameServer + Broker（挂载 `rmq-store` 数据卷持久化 CommitLog） |
 
-| 服务 | 地址 |
-|---|---|
-| MySQL | `127.0.0.1:13306` |
-| Redis | `127.0.0.1:16379` |
-| MinIO API | `http://127.0.0.1:9000` |
-| MinIO Console | `http://127.0.0.1:9001` |
-| RocketMQ NameServer | `127.0.0.1:9876` |
+### 3. 启动后端服务
 
-默认开发配置使用 Mock ASR / LLM，不产生第三方费用。
-
-### 3. 启动后端
+默认开启零成本开发压测模式（`APP_MOCK_ENABLED=true`），无需配置第三方付费密钥即可跑通完整链路：
 
 ```powershell
 cd server
 mvn spring-boot:run
 ```
 
-Flyway 会自动执行 `server/src/main/resources/db/migration/` 下的迁移。
+如需对接真实硅基流动 SenseVoice ASR 与 DeepSeek 官方 / OpenAI 兼容大模型，复制 `server/config/application-local.yml.example` 为 `server/config/application-local.yml` 填入密钥后使用 `-Dspring-boot.run.profiles=local` 启动即可。
 
-健康检查：
-
-```powershell
-Invoke-RestMethod http://127.0.0.1:8080/api/health
-```
-
-Prometheus 指标：
-
-```text
-http://127.0.0.1:8080/actuator/prometheus
-```
-
-### 4. 启动前端
+### 4. 启动前端工作台
 
 ```powershell
 cd client
@@ -155,124 +219,71 @@ npm install
 npm run dev
 ```
 
-打开 `http://127.0.0.1:5173`。
+访问 `http://127.0.0.1:5173`（或访问 `http://127.0.0.1:5173/?demo` 免后端直接预览）。
 
-## 关键配置
+---
 
-| 环境变量 | 默认值 | 说明 |
-|---|---|---|
-| `APP_MOCK_ENABLED` | `true` | 使用 Mock ASR / LLM |
-| `ASR_BASE_URL` | 硅基流动 | ASR 服务地址 |
-| `ASR_API_KEY` | `demo-key` | ASR Key |
-| `LLM_BASE_URL` | DeepSeek | LLM 服务地址 |
-| `LLM_API_KEY` | `demo-key` | LLM Key |
-| `ANALYSIS_ACTIVE_TTL_HOURS` | `6` | 活动任务 Key TTL |
-| `ANALYSIS_STATUS_TTL_HOURS` | `6` | 状态快照 TTL |
-| `ANALYSIS_LOCK_WAIT_SECONDS` | `120` | 消费者等锁时间 |
-| `ANALYSIS_STALE_AFTER_MINUTES` | `120` | 卡死任务判定时间 |
+## 📊 五、核心接口与可观测指标
 
-## 主要接口
+### REST / SSE 接口速览（完整契约见 [`docs/api-contract.md`](docs/api-contract.md)）
 
 ```text
-POST /api/user/register
-POST /api/user/login
+POST /api/user/register              # 注册（固定普通用户权限，PBKDF2 随机盐哈希）
+POST /api/user/login                 # 登录签发 Redis 会话凭证
 
-GET  /api/upload/check
-POST /api/upload/chunk
-POST /api/upload/merge
+GET  /api/upload/check               # 同用户秒传预检 + 返回当前用户已上传分片集合
+POST /api/upload/chunk               # 用户隔离流式分片上传（64KB 流式 MD5 校验）
+POST /api/upload/merge               # Staging 隔离合并 + 全量 MD5 对拍 + 归档/复用
 
-POST /api/analysis/submit
-GET  /api/analysis/status/{taskId}
-GET  /api/analysis/events/{taskId}
+POST /api/analysis/submit            # 令牌桶限流 + SET NX 活动锁 + RocketMQ 同步投递
+GET  /api/analysis/events/{taskId}   # Fetch SSE 实时阶段流（首帧快照 + Redis Pub/Sub）
+GET  /api/analysis/status/{taskId}   # 状态与结果查询（兼作 SSE 断线后的 3s 轮询降级）
 
-GET  /api/media/list
-GET  /api/media/play-url/{taskId}
+GET  /api/media/list                 # 当前用户视频任务列表
+GET  /api/media/play-url/{taskId}    # 签发 5 分钟有效期的 MinIO Pre-signed 播放链接
 ```
 
-详细请求和响应见 `docs/api-contract.md`。
+### Prometheus 业务监控指标（`/actuator/prometheus`）
 
-## 业务指标
+- `dovideo_analysis_submit_total{result="accepted|duplicate|reused|failed"}`：分析提交分流计数
+- `dovideo_analysis_mq_send_failure_total`：RocketMQ 投递异常告警计数
+- `dovideo_analysis_lock_total{result="acquired|wait_failed|content_wait_failed"}`：双粒度分布式锁争抢结果
+- `dovideo_analysis_lock_wait_seconds{stage="analysis|content"}`：分布式锁等待耗时分布
+- `dovideo_analysis_processing_seconds{result="completed|reused|retry|failed"}`：端到端消费耗时 Timer
+- `dovideo_analysis_stale_recovered_total`：失联僵尸任务自动恢复计数
+- `dovideo_rate_limited_total{scope}`：接口令牌桶限流拦截计数
 
-新增指标包括：
+---
 
-```text
-dovideo_analysis_submit_total{result="accepted|duplicate|reused|failed"}
-dovideo_analysis_mq_send_failure_total
-dovideo_analysis_lock_total{result="acquired|wait_failed|content_wait_failed"}
-dovideo_analysis_result_total{result="completed|reused|retry|failed"}
-dovideo_analysis_processing_seconds
-dovideo_analysis_lock_wait_seconds{stage="analysis|content"}
-dovideo_analysis_stale_recovered_total
-dovideo_rate_limited_total{scope="/api/analysis/submit"}
-```
+## 🧪 六、单元测试与基准压测
 
-建议重点监控：
-
-- MQ 消费延迟和积压
-- AI API 429 / 5xx
-- MinIO 写入失败率
-- MySQL 写入失败率
-- `submit=duplicate` 比例
-- 锁等待 P95/P99
-- 死信数量和恢复数量
-
-## 测试
-
-后端：
+项目包含 **16 个测试套件、共 74 个自动化单元测试**，全面覆盖限流配额与按 IP/本地降级、用户隔离分片连续性校验与 `staging/` 安全合并、24 并发提交互斥、全链路 `CAS` 状态防护与软删行原子复活、双粒度锁协同、阶段级 Checkpoint 故障恢复、静音段流式 ASR、超长稿 Map-Reduce 总结及 Java 21 虚拟线程子进程挂死强杀超时：
 
 ```powershell
+# 运行后端全量单元测试（74/74 Passed）
 cd server
 mvn test
-```
 
-前端：
-
-```powershell
-cd client
+# 验证前端生产构建
+cd ../client
 npm run build
 ```
 
-测试覆盖包括：
+JMeter 压测脚本与实测报告详见 [`jmeter/README.md`](jmeter/README.md) 与 [`jmeter/RESULTS.md`](jmeter/RESULTS.md)。
 
-- 24 个并发分析提交只有一个成功投递 MQ
-- 活动 Key 已存在时不发送 MQ
-- MQ 投递失败时回滚活动状态
-- 同目标结果复用
-- 不同目标复用逐字稿
-- Redisson 等锁失败交回 MQ 重试
-- 永久 AI 错误快速失败
-- 卡死任务恢复
-- 完整 MD5 对拍和跨用户内容复用
-- 非 VIP 用户注册无法自行提升权限
+---
 
-## JMeter 压测
-
-现有两个脚本：
-
-- `jmeter/dovideo-benchmark.jmx`：提交 RT、状态轮询、限流和同步对照
-- `jmeter/dovideo-idempotency.jmx`：多线程同时提交同一分析任务
-
-幂等压测要求：
+## 📂 目录结构
 
 ```text
-关闭或调高接口限流
-已准备一个上传完成且未分析的 taskId
-50 个线程同时提交相同 taskId + userGoal
-预期：1 个 HTTP 202，其余 HTTP 409
-预期：dovideo_analysis_submit_total{result="accepted"} 只增加 1
+ai-video/
+├── docs/
+│   ├── api-contract.md               # 前后端 REST & SSE 接口契约
+│   └── images/                       # 10 张高清架构全景、核心模块细节与工作台预览图 (SVG)
+├── client/                           # Vue 3 + Vite 可视化工作台（支持 ?demo 免后端预览）
+├── server/                           # Spring Boot 3.5 后端服务（63 源码文件 + 74 单元测试）
+├── jmeter/                           # JMeter 性能对比与 50 并发幂等压测脚本及实测报告
+├── memory-bank/                      # 详细系统设计文档、架构演进说明与实现记录
+├── rocketmq/                         # RocketMQ Broker 延迟等级与刷盘配置
+└── docker-compose.yml                # MySQL 8 + Redis 7.4 + MinIO + RocketMQ 一键容器编排
 ```
-
-详细运行方式见 `jmeter/README.md`。
-
-本机实测结果见 `jmeter/RESULTS.md`。
-
-## 安全边界
-
-- 注册接口忽略客户端传入的 `accountType`，新用户固定为普通用户。
-- 密码使用 PBKDF2 + 随机盐，兼容旧 SHA-256 哈希并在登录后自动升级。
-- 跨用户秒传不信任客户端 MD5；用户必须完成真实上传，服务端完整 MD5 校验通过后才复用已有对象。
-- MinIO Bucket 默认私有，播放使用短时预签名 URL。
-
-## 当前范围
-
-本项目聚焦 Java 后端的高并发、异步、幂等和容错链路，暂不包含 Agent、OCR 和向量检索。新增 AI 能力前应优先保证现有分析状态机和数据一致性可验证。

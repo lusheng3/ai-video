@@ -100,4 +100,31 @@ class AuthServiceTest {
         BusinessException ex = assertThrows(BusinessException.class, () -> authService.login(req));
         assertEquals(ErrorCode.UNAUTHORIZED, ex.getErrorCode());
     }
+
+    @Test
+    void shouldUpgradeLegacySha256PasswordViaTargetedCasWithoutTouchingAccountType() throws Exception {
+        String rawPass = "legacy123";
+        String legacySha256 = java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(("dovideo-salt-2026:" + rawPass).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        UserInfo stored = UserInfo.builder()
+                .id(1002L)
+                .username("vipUser")
+                .passwordHash(legacySha256)
+                .accountType(1)
+                .build();
+        when(userInfoMapper.selectOne(any())).thenReturn(stored);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+
+        AuthRequest req = new AuthRequest();
+        req.setUsername("vipUser");
+        req.setPassword(rawPass);
+
+        AuthResponse resp = authService.login(req);
+
+        assertEquals(1, resp.getAccountType());
+        org.junit.jupiter.api.Assertions.assertTrue(stored.getPasswordHash().startsWith("pbkdf2$"));
+        verify(userInfoMapper).update(org.mockito.ArgumentMatchers.isNull(), any());
+        verify(userInfoMapper, org.mockito.Mockito.never()).updateById(any(UserInfo.class));
+    }
 }

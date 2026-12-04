@@ -4,10 +4,14 @@ import com.dovideo.common.ErrorCode;
 import com.dovideo.common.Result;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class GlobalExceptionHandlerTest {
 
@@ -42,5 +46,23 @@ class GlobalExceptionHandlerTest {
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatusCode());
         assertNotNull(response.getBody());
         assertEquals(503, response.getBody().getCode());
+    }
+
+    @Test
+    void shouldOmitJsonBodyOnSseEventStreamRequestsToAvoidConverterError() {
+        MockHttpServletRequest sseReq = new MockHttpServletRequest("GET", "/api/analysis/events/42");
+        sseReq.addHeader("Accept", MediaType.TEXT_EVENT_STREAM_VALUE);
+        BusinessException ex = new BusinessException(ErrorCode.UNAUTHORIZED, "未登录");
+
+        ResponseEntity<Result<Void>> response = handler.handleBusinessException(ex, sseReq);
+
+        assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
+        assertNull(response.getBody());
+    }
+
+    @Test
+    void shouldReturnNoContentForNormalSseTimeoutClose() {
+        ResponseEntity<Void> response = handler.handleAsyncStreamClosed(new AsyncRequestTimeoutException());
+        assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
     }
 }

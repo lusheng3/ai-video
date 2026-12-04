@@ -6,6 +6,8 @@ import com.dovideo.exception.BusinessException;
 import io.minio.BucketExistsArgs;
 import io.minio.ComposeObjectArgs;
 import io.minio.ComposeSource;
+import io.minio.CopyObjectArgs;
+import io.minio.CopySource;
 import io.minio.GetObjectArgs;
 import io.minio.GetPresignedObjectUrlArgs;
 import io.minio.MakeBucketArgs;
@@ -75,7 +77,7 @@ public class MinioService {
             log.info("minio_private_bucket_created bucket={}", bucket);
         }
 
-        // 配置 Lifecycle 规则：Filter Prefix = temp_chunks/，Expiry = 1 Day，Action = Delete
+        // 配置 Lifecycle 规则：自动在 1 天后物理清理孤儿临时分片 (temp_chunks/) 与孤儿合并暂存文件 (staging/)
         LifecycleRule tempChunkExpireRule = new LifecycleRule(
                 Status.ENABLED,
                 null,
@@ -86,21 +88,32 @@ public class MinioService {
                 null,
                 null
         );
-        LifecycleConfiguration lifecycleConfig = new LifecycleConfiguration(List.of(tempChunkExpireRule));
+        LifecycleRule stagingExpireRule = new LifecycleRule(
+                Status.ENABLED,
+                null,
+                new Expiration((ZonedDateTime) null, props.getLifecycleExpireDays(), null),
+                new RuleFilter(props.getStagingPrefix()),
+                "expire-orphan-staging-objects-1d",
+                null,
+                null,
+                null
+        );
+        LifecycleConfiguration lifecycleConfig = new LifecycleConfiguration(
+                List.of(tempChunkExpireRule, stagingExpireRule));
         minioClient.setBucketLifecycle(SetBucketLifecycleArgs.builder()
                 .bucket(bucket)
                 .config(lifecycleConfig)
                 .build());
-        log.info("minio_lifecycle_configured bucket={} prefix={} expireDays={}",
-                bucket, props.getTempChunkPrefix(), props.getLifecycleExpireDays());
+        log.info("minio_lifecycle_configured bucket={} prefixes=[{},{}] expireDays={}",
+                bucket, props.getTempChunkPrefix(), props.getStagingPrefix(), props.getLifecycleExpireDays());
     }
 
     /**
-     * 上传单个分片至 MinIO 临时目录：temp_chunks/{fileMd5}/{chunkIndex}
+     * 上传单个分片至用户隔离的 MinIO 临时目录：temp_chunks/{userId}/{fileMd5}/{chunkIndex}
      */
-    public String putChunkObject(String fileMd5, int chunkIndex, InputStream inputStream, long size) {
+    public String putChunkObject(Long userId, String fileMd5, int chunkIndex, InputStream inputStream, long size) {
         String bucket = appProperties.getMinio().getBucketName();
-        String objectKey = chunkObjectKey(fileMd5, chunkIndex);
+        String objectKey = chunkObjectKey(userId, fileMd5, chunkIndex);
         try {
             minioClient.putObject(PutObjectArgs.builder()
                     .bucket(bucket)
@@ -110,9 +123,24 @@ public class MinioService {
                     .build());
             return objectKey;
         } catch (Exception ex) {
-            log.error("minio_put_chunk_failed fileMd5={} chunkIndex={}", fileMd5, chunkIndex, ex);
+            log.error("minio_put_chunk_failed userId={} fileMd5={} chunkIndex={}", userId, fileMd5, chunkIndex, ex);
             throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "分片写入MinIO失败，请重试", ex);
         }
+    }
+
+    public String putChunkObject(String fileMd5, int chunkIndex, InputStream inputStream, long size) {
+        return putChunkObject(null, fileMd5, chunkIndex, inputStream, size);
+    }
+
+    /**
+     * 调用 MinIO composeObject 将用户分片先原子合并到任务隔离的暂存对象 staging/{taskId}/{safeName}，
+     * 防止在完整 MD5 校验前覆盖或误删其他用户已归档的同名正式视频对象。
+     */
+    public String composeChunksToStaging(Long userId, String fileMd5, int totalChunks, Long taskId, String fileName) {
+        String bucket = appProperties.getMinio().getBucketName();
+        String stagingKey = stagingObjectKey(taskId, fileName);
+        composeToTarget(userId, fileMd5, totalChunks, bucket, stagingKey);
+        return stagingKey;
     }
 
     /**
@@ -121,12 +149,16 @@ public class MinioService {
     public String composeChunks(String fileMd5, int totalChunks, String fileName) {
         String bucket = appProperties.getMinio().getBucketName();
         String targetObjectKey = videoObjectKey(fileMd5, fileName);
+        composeToTarget(null, fileMd5, totalChunks, bucket, targetObjectKey);
+        return targetObjectKey;
+    }
 
+    private void composeToTarget(Long userId, String fileMd5, int totalChunks, String bucket, String targetObjectKey) {
         List<ComposeSource> sources = new ArrayList<>(totalChunks);
         for (int i = 0; i < totalChunks; i++) {
             sources.add(ComposeSource.builder()
                     .bucket(bucket)
-                    .object(chunkObjectKey(fileMd5, i))
+                    .object(chunkObjectKey(userId, fileMd5, i))
                     .build());
         }
 
@@ -136,12 +168,32 @@ public class MinioService {
                     .object(targetObjectKey)
                     .sources(sources)
                     .build());
-            log.info("minio_compose_object_success fileMd5={} totalChunks={} target={}",
-                    fileMd5, totalChunks, targetObjectKey);
-            return targetObjectKey;
+            log.info("minio_compose_object_success userId={} fileMd5={} totalChunks={} target={}",
+                    userId, fileMd5, totalChunks, targetObjectKey);
         } catch (Exception ex) {
-            log.error("minio_compose_object_failed fileMd5={} totalChunks={}", fileMd5, totalChunks, ex);
+            log.error("minio_compose_object_failed userId={} fileMd5={} totalChunks={}",
+                    userId, fileMd5, totalChunks, ex);
             throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "MinIO分片合并失败，请稍后重试", ex);
+        }
+    }
+
+    /**
+     * 在 MinIO 存储引擎内部零网络回传复制对象（用于将校验通过的 staging 对象转正归档至 videos/）
+     */
+    public void copyObject(String sourceKey, String targetKey) {
+        String bucket = appProperties.getMinio().getBucketName();
+        try {
+            minioClient.copyObject(CopyObjectArgs.builder()
+                    .bucket(bucket)
+                    .object(targetKey)
+                    .source(CopySource.builder()
+                            .bucket(bucket)
+                            .object(sourceKey)
+                            .build())
+                    .build());
+        } catch (Exception ex) {
+            log.error("minio_copy_object_failed source={} target={}", sourceKey, targetKey, ex);
+            throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "MinIO归档视频对象失败", ex);
         }
     }
 
@@ -229,12 +281,12 @@ public class MinioService {
     }
 
     /**
-     * 合并成功后主动清理临时分片（异常未清理的分片由 MinIO Lifecycle 1天规则兜底物理删除）
+     * 合并成功后主动清理用户隔离的临时分片（异常未清理的分片由 MinIO Lifecycle 1天规则兜底物理删除）
      */
-    public void removeChunkObjects(String fileMd5, int totalChunks) {
+    public void removeChunkObjects(Long userId, String fileMd5, int totalChunks) {
         String bucket = appProperties.getMinio().getBucketName();
         for (int i = 0; i < totalChunks; i++) {
-            String chunkKey = chunkObjectKey(fileMd5, i);
+            String chunkKey = chunkObjectKey(userId, fileMd5, i);
             try {
                 minioClient.removeObject(RemoveObjectArgs.builder()
                         .bucket(bucket)
@@ -246,14 +298,54 @@ public class MinioService {
         }
     }
 
+    public void removeChunkObjects(String fileMd5, int totalChunks) {
+        removeChunkObjects(null, fileMd5, totalChunks);
+    }
+
+    public String chunkObjectKey(Long userId, String fileMd5, int chunkIndex) {
+        String prefix = appProperties.getMinio().getTempChunkPrefix();
+        if (userId != null) {
+            return prefix + userId + "/" + fileMd5 + "/" + chunkIndex;
+        }
+        return prefix + fileMd5 + "/" + chunkIndex;
+    }
+
     public String chunkObjectKey(String fileMd5, int chunkIndex) {
-        return appProperties.getMinio().getTempChunkPrefix() + fileMd5 + "/" + chunkIndex;
+        return chunkObjectKey(null, fileMd5, chunkIndex);
+    }
+
+    public String stagingObjectKey(Long taskId, String fileName) {
+        return appProperties.getMinio().getStagingPrefix() + taskId + "/" + sanitizeFileName(fileName);
     }
 
     public String videoObjectKey(String fileMd5, String fileName) {
-        String safeName = (fileName == null || fileName.isBlank())
-                ? "video.mp4"
-                : fileName.replaceAll("[\\\\/:*?\"<>|]", "_");
-        return appProperties.getMinio().getVideoPrefix() + fileMd5 + "/" + safeName;
+        return appProperties.getMinio().getVideoPrefix() + fileMd5 + "/" + sanitizeFileName(fileName);
+    }
+
+    public boolean isStagingObjectKey(String objectKey) {
+        return objectKey != null && objectKey.startsWith(appProperties.getMinio().getStagingPrefix());
+    }
+
+    private String sanitizeFileName(String fileName) {
+        if (fileName == null || fileName.isBlank()) {
+            return "video.mp4";
+        }
+        String normalized = fileName.replace('\\', '/');
+        int slashIdx = normalized.lastIndexOf('/');
+        if (slashIdx >= 0) {
+            normalized = normalized.substring(slashIdx + 1);
+        }
+        normalized = normalized
+                .replaceAll("[\\x00-\\x1f\\x7f\\\\/:*?\"<>|]", "_")
+                .trim();
+        if (normalized.isEmpty() || ".".equals(normalized) || "..".equals(normalized)) {
+            return "video.mp4";
+        }
+        if (normalized.length() > 160) {
+            int dot = normalized.lastIndexOf('.');
+            String ext = (dot > 0 && normalized.length() - dot <= 10) ? normalized.substring(dot) : ".mp4";
+            normalized = normalized.substring(0, 150) + ext;
+        }
+        return normalized;
     }
 }

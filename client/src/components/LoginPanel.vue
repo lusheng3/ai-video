@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import { api, saveSession } from '../api'
 
-const emit = defineEmits(['logged-in'])
+const emit = defineEmits(['logged-in', 'enter-demo'])
 
 const mode = ref('login')
 const username = ref('')
@@ -48,6 +48,7 @@ async function submit() {
       <div class="row">
         <button class="btn btn-ghost" @click="switchMode('login')">登录</button>
         <button class="btn btn-ghost" @click="switchMode('register')">注册</button>
+        <button class="btn btn-ghost" @click="emit('enter-demo')">免后端演示预览</button>
       </div>
     </div>
 

@@ -73,8 +73,8 @@
 }
 ```
 
-- `deduplicated = true`：秒传命中，前端无需上传，直接拿 `taskId`。
-- `uploadedChunks`：Redis Set `upload:task:{fileMd5}` 中已成功落盘的分片序号，前端取差集补传。
+- `deduplicated = true`：同用户历史视频文件已归档就绪，直接返回 `taskId`，无需重复上传。
+- `uploadedChunks`：当前用户隔离的 Redis Set `upload:task:{userId}:{fileMd5}` 中已成功落盘的分片序号，前端取差集补传。
 
 ### 2.2 上传单个分片
 `POST /api/upload/chunk`（`multipart/form-data`）
@@ -102,9 +102,9 @@
 { "taskId": 1, "videoMd5": "385a...", "fileUrl": "videos/385a.../lecture.mp4", "status": 0 }
 ```
 
-> 服务端：Redisson 合并锁 + 状态幂等 + `SCARD == totalChunks` 校验 + MinIO `composeObject` + 流式重算完整文件 MD5。
+> 服务端：用户级 Redisson 合并锁 + 状态幂等 + `SCARD == totalChunks` 校验 + MinIO `composeObject` 合成至隔离暂存区 `staging/{taskId}/` + 流式重算完整文件 MD5 + 归档转正或跨用户对象复用。
 
-合并成功后，服务端会重新读取 MinIO 成品对象并计算完整 MD5。只有计算结果与请求中的 `fileMd5` 完全一致，任务才会落为 `status=0`。若不一致，服务端删除错误成品、清空 Redis 分片进度和临时分片，将任务标记为失败，并返回 `HTTP 400`，客户端需要重新上传。
+合并至 `staging/{taskId}/` 后，服务端会流式读取暂存对象并计算完整 MD5。只有计算结果与请求中的 `fileMd5` 完全一致，才会归档至 `videos/{fileMd5}/`（或复用已有已验证对象）并落为 `status=0`。若不一致，服务端仅删除当前任务的 `staging/{taskId}/` 错误暂存对象与当前用户的临时分片（绝不误删他人已归档视频），将任务标记为失败并返回 `HTTP 400`。
 
 ### 2.4 预签名播放地址
 `GET /api/media/play-url/{taskId}`
@@ -237,7 +237,7 @@ data: {"taskId":1,"status":2,"statusLabel":"PROCESSING","stage":"ASR","stageLabe
 | `RETRYING` | 本次失败，等待 MQ 重投 | 0 |
 | `FAILED` | 终态：失败 | 0 |
 
-- 事件先写 Redis `video:stage:{taskId}`（TTL 1h）作为快照，再通过 Redis Pub/Sub `dovideo:task-events` 广播到所有实例。
+- 事件先写 Redis `video:stage:{taskId}`（TTL 6h）作为快照，再通过 Redis Pub/Sub `dovideo:task-events` 广播到所有实例。
 - 前端断线重连后由首帧快照补齐状态；连续重连失败时自动降级为 3 秒轮询。
 
 ### 3.4 同步对照组（仅 Mock 模式）
