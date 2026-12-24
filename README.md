@@ -84,18 +84,30 @@ sequenceDiagram
 
 ## 🖥️ 二、前端可视化工作台预览
 
-> 前端已内置真实课程样本演示模式，启动前端后访问 `http://127.0.0.1:5173/?demo`（或点击登录页右上角「免后端演示预览」）即可免装中间件直接交互体验。
+启动前端后，选择「免登录体验工作台」或访问 [本地演示](http://127.0.0.1:5173/?demo)，即可浏览三个摄影示例。体验模式只在浏览器中读取本地视频，分析使用预设笔记，刷新后会清空本次体验数据。
 
-### 1. 分片断点续传、秒传预检与 SSE 实时进度队列
+### 1. 登录与注册
+
+注册时浏览器会比对两次输入的密码，确认密码只参与本地校验。登录后，上传的视频会保存到服务端。即使开启了 Mock，文件上传和任务记录也是真实的，只有转写和总结使用模拟结果。
 
 <p align="center">
-  <img src="docs/images/workbench-upload-tasks.svg" alt="分片上传与实时任务进度列表预览" width="100%">
+  <img src="docs/images/client-login.jpg" alt="登录、注册与免登录体验入口" width="100%">
 </p>
 
-### 2. 目标驱动结构化总结、时间轴章节、逐字稿与 5 分钟预签名防盗链回放
+### 2. 视频库
+
+可以按文件名搜索、筛选任务状态、上传视频并设置分析目标。上传中断后重新选择同一文件，只需传输尚未完成的分片。
 
 <p align="center">
-  <img src="docs/images/workbench-analysis-result.svg" alt="结构化分析结果与预签名视频回放预览" width="100%">
+  <img src="docs/images/client-library.jpg" alt="视频搜索与任务状态筛选" width="100%">
+</p>
+
+### 3. 视频笔记
+
+同一页可查看摘要、章节和逐字稿，复制当前内容或导出完整笔记。存在时间戳且视频可播放时，点击章节即可跳转到对应片段。
+
+<p align="center">
+  <img src="docs/images/client-notes.jpg" alt="章节定位、摘要、要点与逐字稿" width="100%">
 </p>
 
 ---
@@ -221,6 +233,8 @@ npm run dev
 
 访问 `http://127.0.0.1:5173`（或访问 `http://127.0.0.1:5173/?demo` 免后端直接预览）。
 
+开发和预览服务默认将 API 请求发往 `http://127.0.0.1:8080`。如果通过本地隧道连接服务端，可在启动 Vite 前将环境变量 `DOVIDEO_PROXY_TARGET` 设为隧道的本地 HTTP 地址。生产部署时仍由反向代理转发 API 和视频请求。
+
 ---
 
 ## 📊 五、核心接口与可观测指标
@@ -279,7 +293,7 @@ JMeter 压测脚本与实测报告详见 [`jmeter/README.md`](jmeter/README.md) 
 ai-video/
 ├── docs/
 │   ├── api-contract.md               # 前后端 REST & SSE 接口契约
-│   └── images/                       # 10 张高清架构全景、核心模块细节与工作台预览图 (SVG)
+│   └── images/                       # 架构示意图、核心模块细节与工作台截图
 ├── client/                           # Vue 3 + Vite 可视化工作台（支持 ?demo 免后端预览）
 ├── server/                           # Spring Boot 3.5 后端服务（63 源码文件 + 74 单元测试）
 ├── jmeter/                           # JMeter 性能对比与 50 并发幂等压测脚本及实测报告

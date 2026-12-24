@@ -1,516 +1,622 @@
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import SparkMD5 from 'spark-md5'
 import { api } from '../api'
 
-const props = defineProps({
-  demoMode: { type: Boolean, default: false }
-})
-const emit = defineEmits(['uploaded'])
+const props = defineProps({ demoMode: Boolean, mockEnabled: Boolean })
+const emit = defineEmits(['uploaded', 'expired'])
 
 const CHUNK_SIZE = 5 * 1024 * 1024
 const CONCURRENCY = 3
 const MAX_ATTEMPTS = 3
-const BACKOFF_BASE_MS = 1000
-const CHUNK_TIMEOUT_MS = 60 * 1000
-const MERGE_TIMEOUT_MS = 5 * 60 * 1000
-
-const file = ref(null)
+const CHUNK_TIMEOUT_MS = 60_000
+const MERGE_TIMEOUT_MS = 300_000
+const input = ref(null)
+const file = shallowRef(null)
 const phase = ref('idle')
-const fileMd5 = ref('')
-const totalChunks = ref(0)
-const completedCount = ref(0)
-const md5Progress = ref(0)
-const statusText = ref('')
 const error = ref('')
-const deduplicated = ref(false)
-const failedChunks = ref([])
-const fatal = ref(false)
-
-let worker = null
-let sessionAbort = null
-let completedSet = new Set()
-
-const busy = computed(() =>
-  ['hashing', 'checking', 'uploading', 'merging'].includes(phase.value)
-)
-
+const dragDepth = ref(0)
+const hashProgress = ref(0)
+const fileMd5 = ref('')
+const completed = ref(0)
+const totalChunks = computed(() => (file.value ? Math.ceil(file.value.size / CHUNK_SIZE) : 0))
+const busy = computed(() => ['hashing', 'checking', 'uploading', 'merging'].includes(phase.value))
+const inProgress = computed(() => phase.value !== 'idle' && !!file.value)
 const progress = computed(() => {
   if (phase.value === 'done') return 100
-  if (!totalChunks.value) return 0
-  return Math.round((completedCount.value / totalChunks.value) * 100)
+  if (!fileMd5.value) return hashProgress.value
+  return totalChunks.value ? Math.floor((completed.value / totalChunks.value) * 100) : 0
 })
-
+const status = computed(
+  () =>
+    ({
+      hashing: props.demoMode ? '正在读取本地视频' : '正在校验视频',
+      checking: '正在核对已上传的分片',
+      uploading: '已上传 ' + completed.value + ' / ' + totalChunks.value + ' 个分片',
+      merging: '正在合并视频',
+      done: props.demoMode ? '已添加到本地' : '上传完成',
+      paused: '已暂停',
+      error: props.demoMode ? '读取中断' : '上传中断'
+    })[phase.value] || ''
+)
 const primaryLabel = computed(() => {
-  switch (phase.value) {
-    case 'hashing': return '正在计算 MD5...'
-    case 'checking': return '正在核对分片...'
-    case 'uploading': return '正在上传...'
-    case 'merging': return '正在合并...'
-    case 'partial': return '重试失败分片'
-    case 'error': return '重试'
-    case 'done': return '上传完成'
-    default: return '开始上传 / 断点续传'
-  }
+  if (phase.value === 'error') return '重试'
+  if (phase.value === 'paused') return props.demoMode ? '继续读取' : '继续上传'
+  return props.demoMode ? '添加到工作台' : '开始上传'
 })
 
-const primaryDisabled = computed(() => !file.value || busy.value || phase.value === 'done')
-const failedSummary = computed(() => failedChunks.value.slice(0, 20).map(item => item.index).join(', '))
-
-function abortActiveSession() {
-  if (worker) {
-    worker.terminate()
-    worker = null
-  }
-  if (sessionAbort) {
-    sessionAbort.abort()
-    sessionAbort = null
-  }
-}
-
-function newSessionSignal() {
-  if (sessionAbort) {
-    sessionAbort.abort()
-  }
-  sessionAbort = new AbortController()
-  return sessionAbort.signal
-}
+let session = null
 
 function formatSize(bytes) {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(2)} MB`
-  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
+  if (bytes < 1024) return bytes + ' B'
+  if (bytes < 1024 ** 2) return (bytes / 1024).toFixed(1) + ' KB'
+  if (bytes < 1024 ** 3) return (bytes / 1024 ** 2).toFixed(1) + ' MB'
+  return (bytes / 1024 ** 3).toFixed(2) + ' GB'
 }
 
-function sleep(ms, signal) {
-  if (signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'))
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort)
-      resolve()
-    }, ms)
-    function onAbort() {
-      clearTimeout(timer)
-      reject(new DOMException('Aborted', 'AbortError'))
-    }
-    signal?.addEventListener('abort', onAbort, { once: true })
-  })
+function pause() {
+  session?.abort()
+  session = null
+  if (busy.value) phase.value = 'paused'
 }
 
-function isRetryable(err) {
-  if (!err) return true
-  if (err.name === 'AbortError') return true
-  if (typeof err.status === 'number') {
-    if (err.status === 408 || err.status === 429 || err.status >= 500) return true
-    if (err.status === 400 && /MD5|损坏|corrupt/i.test(err.message || '')) return true
-    return false
-  }
-  return true
-}
-
-function isFatal(err) {
-  return typeof err?.status === 'number' && [400, 401, 403].includes(err.status)
-    && !(err.status === 400 && /MD5|损坏|corrupt/i.test(err.message || ''))
-}
-
-function resetState() {
+function reset() {
+  pause()
   phase.value = 'idle'
+  file.value = null
   fileMd5.value = ''
-  totalChunks.value = 0
-  completedCount.value = 0
-  completedSet = new Set()
-  md5Progress.value = 0
-  statusText.value = ''
+  completed.value = 0
+  hashProgress.value = 0
   error.value = ''
-  deduplicated.value = false
-  failedChunks.value = []
-  fatal.value = false
+  dragDepth.value = 0
 }
 
-function onFileChange(event) {
-  const picked = event.target.files?.[0]
-  if (!picked) return
-  abortActiveSession()
-  resetState()
-  if (picked.size === 0) {
-    error.value = '不能上传 0 字节的空文件，请重新选择有效视频'
+function selectFile(files) {
+  if (busy.value || !files?.length) return
+  reset()
+  if (files.length > 1) {
+    error.value = '一次请选择一个视频。'
+    return
+  }
+  const picked = files[0]
+  if (!picked.size) {
+    error.value = '文件为空，请重新选择视频。'
+    return
+  }
+  if (
+    !picked.type.startsWith('video/') &&
+    !/\.(mp4|m4v|mov|webm|avi|mkv|flv|wmv|mpeg|mpg|ts|mts|m2ts|3gp|ogv)$/i.test(picked.name)
+  ) {
+    error.value = '请选择视频文件，例如 MP4、MOV 或 WebM。'
     return
   }
   file.value = picked
 }
 
-function computeFileMd5(targetFile) {
+function pick(event) {
+  selectFile(event.target.files)
+  event.target.value = ''
+}
+
+function drop(event) {
+  dragDepth.value = 0
+  selectFile(event.dataTransfer?.files)
+}
+
+function stopIfAborted(signal) {
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
+}
+
+function delay(ms, signal) {
+  stopIfAborted(signal)
   return new Promise((resolve, reject) => {
-    worker = new Worker(new URL('../workers/md5.worker.js', import.meta.url), { type: 'module' })
-    worker.onmessage = (event) => {
-      const data = event.data
-      if (data.type === 'progress') {
-        md5Progress.value = data.progress
-        statusText.value = `正在计算文件 MD5：${data.progress}%`
-      } else if (data.type === 'done') {
-        worker.terminate()
-        worker = null
-        resolve(data.md5)
-      } else if (data.type === 'error') {
-        worker.terminate()
-        worker = null
-        reject(new Error(data.message))
-      }
+    const id = setTimeout(() => {
+      signal.removeEventListener('abort', cancel)
+      resolve()
+    }, ms)
+    function cancel() {
+      clearTimeout(id)
+      reject(new DOMException('Aborted', 'AbortError'))
     }
-    worker.onerror = (e) => {
-      worker?.terminate()
-      worker = null
-      reject(new Error(e.message || 'MD5 Worker 执行失败'))
-    }
-    worker.postMessage({ file: targetFile })
+    signal.addEventListener('abort', cancel, { once: true })
   })
 }
 
-async function uploadChunkWithTimeout(params, blob, parentSignal) {
-  const controller = new AbortController()
-  const onParentAbort = () => controller.abort()
-  parentSignal?.addEventListener('abort', onParentAbort, { once: true })
-  const timer = setTimeout(() => controller.abort(), CHUNK_TIMEOUT_MS)
-  try {
-    return await api.uploadChunk(params, blob, { signal: controller.signal })
-  } finally {
-    clearTimeout(timer)
-    parentSignal?.removeEventListener('abort', onParentAbort)
+// Demo mode uses the selected File only. No worker download or API calls.
+async function readLocal(target, signal) {
+  const digest = new SparkMD5.ArrayBuffer()
+  const step = 1024 * 1024
+  for (let offset = 0; offset < target.size; offset += step) {
+    stopIfAborted(signal)
+    const data = await target.slice(offset, offset + step).arrayBuffer()
+    stopIfAborted(signal)
+    digest.append(data)
+    hashProgress.value = Math.floor(((offset + data.byteLength) * 100) / target.size)
   }
+  return digest.end()
 }
 
-async function uploadWithRetry(index, sessionSignal) {
-  let lastMessage = ''
+function computeFileMd5(target, signal) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('../workers/md5.worker.js', import.meta.url), { type: 'module' })
+    const finish = (err, md5) => {
+      signal.removeEventListener('abort', cancel)
+      worker.terminate()
+      if (err) reject(err)
+      else resolve(md5)
+    }
+    const cancel = () => finish(new DOMException('Aborted', 'AbortError'))
+    signal.addEventListener('abort', cancel, { once: true })
+    worker.onmessage = ({ data }) => {
+      if (signal.aborted) return
+      if (data.type === 'progress') hashProgress.value = data.progress
+      else if (data.type === 'done') finish(null, data.md5)
+      else if (data.type === 'error') finish(new Error(data.message))
+    }
+    worker.onerror = () => finish(new Error('视频校验失败，请重新选择文件。'))
+    try {
+      worker.postMessage({ file: target })
+    } catch (e) {
+      finish(e)
+    }
+  })
+}
+
+function retryable(err) {
+  const code = err?.status
+  return (
+    !code ||
+    code === 408 ||
+    code === 429 ||
+    code >= 500 ||
+    (code === 400 && /MD5|损坏|corrupt/i.test(err.message || ''))
+  )
+}
+
+async function requestWithRetry(call, signal, merging = false) {
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    if (sessionSignal?.aborted) {
-      return { success: false, index, message: '上传已取消', permanent: true, fatal: true }
-    }
-    try {
-      const start = index * CHUNK_SIZE
-      const end = Math.min(start + CHUNK_SIZE, file.value.size)
-      const blob = file.value.slice(start, end)
-      const buffer = await blob.arrayBuffer()
-      const chunkMd5 = SparkMD5.ArrayBuffer.hash(buffer)
-      statusText.value = `正在上传分片 ${index + 1}/${totalChunks.value}`
-        + (attempt > 1 ? `（第 ${attempt} 次尝试）` : '')
-      await uploadChunkWithTimeout({
-        fileMd5: fileMd5.value,
-        chunkIndex: index,
-        totalChunks: totalChunks.value,
-        chunkMd5
-      }, blob, sessionSignal)
-      return { success: true, index }
-    } catch (err) {
-      if (sessionSignal?.aborted) {
-        return { success: false, index, message: '上传已取消', permanent: true, fatal: true }
-      }
-      lastMessage = err?.message || '网络异常'
-      if (err?.name === 'AbortError') {
-        lastMessage = `分片 ${index} 上传超时（${CHUNK_TIMEOUT_MS / 1000}s）`
-      }
-      const retryable = isRetryable(err)
-      if (!retryable || attempt >= MAX_ATTEMPTS) {
-        return {
-          success: false,
-          index,
-          message: lastMessage,
-          permanent: !retryable,
-          fatal: isFatal(err)
-        }
-      }
-      const delay = BACKOFF_BASE_MS * Math.pow(2, attempt - 1)
-        + Math.floor(Math.random() * 300)
-      statusText.value = `分片 ${index + 1} 失败，${delay}ms 后重试（${attempt}/${MAX_ATTEMPTS}）`
-      await sleep(delay, sessionSignal)
-    }
-  }
-  return { success: false, index, message: lastMessage }
-}
-
-async function processChunk(index, sessionSignal) {
-  if (fatal.value || sessionSignal?.aborted) return
-  const result = await uploadWithRetry(index, sessionSignal)
-  if (sessionSignal?.aborted) return
-  if (result.success) {
-    if (!completedSet.has(index)) {
-      completedSet.add(index)
-      completedCount.value = completedSet.size
-    }
-    failedChunks.value = failedChunks.value.filter(item => item.index !== index)
-  } else {
-    if (!failedChunks.value.some(item => item.index === index)) {
-      failedChunks.value.push({
-        index,
-        message: result.message,
-        permanent: result.permanent
-      })
-    }
-    if (result.fatal) {
-      fatal.value = true
-      error.value = result.message
-    }
-  }
-}
-
-async function uploadMissing(sessionSignal) {
-  const missing = []
-  for (let index = 0; index < totalChunks.value; index++) {
-    if (!completedSet.has(index)) missing.push(index)
-  }
-  if (missing.length === 0) {
-    await reconcile(sessionSignal)
-    return
-  }
-
-  phase.value = 'uploading'
-  statusText.value = `待上传 ${missing.length} 个分片（已传 ${completedSet.size}/${totalChunks.value}）`
-  const queue = [...missing]
-  const workerCount = Math.min(CONCURRENCY, queue.length)
-  const workers = Array.from({ length: workerCount }, async () => {
-    while (queue.length > 0 && !fatal.value && !sessionSignal?.aborted) {
-      const index = queue.shift()
-      await processChunk(index, sessionSignal)
-    }
-  })
-  await Promise.all(workers)
-
-  if (sessionSignal?.aborted) return
-  if (fatal.value) {
-    phase.value = 'error'
-    return
-  }
-  await reconcile(sessionSignal)
-}
-
-async function reconcile(sessionSignal) {
-  phase.value = 'checking'
-  statusText.value = '正在与服务端核对分片...'
-  const res = await api.checkUpload({
-    fileMd5: fileMd5.value,
-    fileName: file.value.name,
-    totalSize: file.value.size,
-    totalChunks: totalChunks.value
-  }, { signal: sessionSignal })
-  const data = res.data || {}
-
-  if (data.deduplicated) {
-    deduplicated.value = true
-    phase.value = 'done'
-    statusText.value = `⚡ 秒传成功，复用已有视频（taskId=${data.taskId}）`
-    emit('uploaded', data.taskId)
-    return
-  }
-
-  completedSet = new Set(data.uploadedChunks || [])
-  completedCount.value = completedSet.size
-
-  if (completedSet.size >= totalChunks.value) {
-    await mergeAndFinish(sessionSignal)
-    return
-  }
-
-  phase.value = 'partial'
-  const missing = []
-  for (let index = 0; index < totalChunks.value; index++) {
-    if (!completedSet.has(index)) missing.push(index)
-  }
-  failedChunks.value = missing.map(index => ({
-    index,
-    message: '服务端确认该分片尚未上传',
-    permanent: false
-  }))
-  statusText.value = `已确认 ${completedSet.size}/${totalChunks.value} 个分片，还有 ${missing.length} 个未完成`
-}
-
-async function mergeWithRetry(body, sessionSignal) {
-  let lastError = null
-  for (let attempt = 1; attempt <= 3; attempt++) {
+    stopIfAborted(signal)
     const controller = new AbortController()
-    const onParentAbort = () => controller.abort()
-    sessionSignal?.addEventListener('abort', onParentAbort, { once: true })
-    const timer = setTimeout(() => controller.abort(), MERGE_TIMEOUT_MS)
+    const cancel = () => controller.abort()
+    signal.addEventListener('abort', cancel, { once: true })
+    const timer = setTimeout(cancel, merging ? MERGE_TIMEOUT_MS : CHUNK_TIMEOUT_MS)
     try {
-      return await api.merge(body, { signal: controller.signal })
+      return await call(controller.signal)
     } catch (err) {
-      if (sessionSignal?.aborted) throw err
-      lastError = err
-      const retryable = isRetryable(err) || err?.status === 409
-      if (!retryable || attempt >= 3) throw err
-      statusText.value = `合并请求失败，正在重试（${attempt}/3）...`
-      await sleep(1500 * attempt, sessionSignal)
+      stopIfAborted(signal)
+      if (attempt === MAX_ATTEMPTS || !(retryable(err) || (merging && err.status === 409))) throw err
     } finally {
       clearTimeout(timer)
-      sessionSignal?.removeEventListener('abort', onParentAbort)
+      signal.removeEventListener('abort', cancel)
+    }
+    const wait = merging ? 1500 * attempt : 1000 * 2 ** (attempt - 1) + Math.random() * 300
+    await delay(wait, signal)
+  }
+}
+
+async function check(meta, signal) {
+  phase.value = 'checking'
+  const { data } = await api.checkUpload(meta, { signal })
+  stopIfAborted(signal)
+  const indices = new Set(data.uploadedChunks || [])
+  completed.value = indices.size
+  return { indices, existing: data.deduplicated ? data.taskId : null }
+}
+
+async function uploadMissing(target, meta, indices, signal) {
+  phase.value = 'uploading'
+  let cursor = 0
+  let fatal = null
+  async function uploadNext() {
+    while (cursor < meta.totalChunks && !fatal) {
+      stopIfAborted(signal)
+      const index = cursor++
+      if (indices.has(index)) continue
+      const blob = target.slice(index * CHUNK_SIZE, (index + 1) * CHUNK_SIZE)
+      try {
+        const buffer = await blob.arrayBuffer()
+        stopIfAborted(signal)
+        if (fatal) return
+        const params = {
+          fileMd5: meta.fileMd5,
+          chunkIndex: index,
+          totalChunks: meta.totalChunks,
+          chunkMd5: SparkMD5.ArrayBuffer.hash(buffer)
+        }
+        await requestWithRetry((s) => api.uploadChunk(params, blob, { signal: s }), signal)
+        stopIfAborted(signal)
+        completed.value++
+      } catch (err) {
+        stopIfAborted(signal)
+        if ([400, 401, 403].includes(err.status) && !retryable(err)) fatal = err
+        // Ask the server which chunks arrived even when a request timed out.
+      }
     }
   }
-  throw lastError
+  const count = Math.min(CONCURRENCY, meta.totalChunks - indices.size)
+  await Promise.all(Array.from({ length: count }, uploadNext))
+  stopIfAborted(signal)
+  if (fatal) throw fatal
 }
 
-async function mergeAndFinish(sessionSignal) {
+async function upload(target, meta, signal) {
+  let state = await check(meta, signal)
+  stopIfAborted(signal)
+  if (state.existing != null) return state.existing
+  if (state.indices.size < meta.totalChunks) {
+    await uploadMissing(target, meta, state.indices, signal)
+    stopIfAborted(signal)
+    state = await check(meta, signal)
+    if (state.existing != null) return state.existing
+  }
+  stopIfAborted(signal)
+  if (state.indices.size < meta.totalChunks) {
+    throw new Error('还有 ' + (meta.totalChunks - state.indices.size) + ' 个分片未传完，重试将从断点继续。')
+  }
   phase.value = 'merging'
-  statusText.value = `全部分片已就绪（${totalChunks.value}/${totalChunks.value}），正在调用 MinIO Staging 合并校验...`
-  try {
-    const res = await mergeWithRetry({
-      fileMd5: fileMd5.value,
-      fileName: file.value.name,
-      totalSize: file.value.size,
-      totalChunks: totalChunks.value
-    }, sessionSignal)
-    phase.value = 'done'
-    completedCount.value = totalChunks.value
-    statusText.value = `✅ 合并完成（taskId=${res.data.taskId}，${formatSize(file.value.size)}）`
-    emit('uploaded', res.data.taskId)
-  } catch (err) {
-    if (sessionSignal?.aborted) return
-    phase.value = 'error'
-    error.value = `合并失败：${err?.message || '网络异常'}`
-    failedChunks.value = []
-  }
+  const { data } = await requestWithRetry((s) => api.merge(meta, { signal: s }), signal, true)
+  return data.taskId
 }
 
-async function checkAndContinue(sessionSignal) {
-  phase.value = 'checking'
-  statusText.value = '正在预检分片...'
-  const res = await api.checkUpload({
-    fileMd5: fileMd5.value,
-    fileName: file.value.name,
-    totalSize: file.value.size,
-    totalChunks: totalChunks.value
-  }, { signal: sessionSignal })
-  const data = res.data || {}
-
-  if (data.deduplicated) {
-    deduplicated.value = true
-    phase.value = 'done'
-    completedCount.value = totalChunks.value
-    statusText.value = `⚡ 秒传成功，复用已有视频（taskId=${data.taskId}）`
-    emit('uploaded', data.taskId)
-    return
-  }
-
-  completedSet = new Set(data.uploadedChunks || [])
-  completedCount.value = completedSet.size
-  failedChunks.value = []
-
-  if (completedSet.size >= totalChunks.value) {
-    await mergeAndFinish(sessionSignal)
-    return
-  }
-
-  statusText.value = `已传 ${completedSet.size}/${totalChunks.value}，继续上传缺失分片...`
-  await uploadMissing(sessionSignal)
-}
-
-async function startUpload() {
-  if (!file.value || busy.value) return
+async function start() {
+  const target = file.value
+  if (!target || busy.value || phase.value === 'done') return
+  const demo = props.demoMode
+  session = new AbortController()
+  const { signal } = session
   error.value = ''
-  deduplicated.value = false
-  failedChunks.value = []
-  fatal.value = false
-  completedSet = new Set()
-  completedCount.value = 0
-  totalChunks.value = Math.ceil(file.value.size / CHUNK_SIZE)
-  phase.value = 'hashing'
-  statusText.value = '正在计算文件 MD5...'
-
-  const sessionSignal = newSessionSignal()
   try {
-    fileMd5.value = await computeFileMd5(file.value)
-    if (props.demoMode) {
-      deduplicated.value = true
-      phase.value = 'done'
-      completedCount.value = totalChunks.value
-      statusText.value = `⚡ 演示模式：已完成 Web Worker 指纹计算 (${fileMd5.value}) 并模拟秒传成功`
-      emit('uploaded', {
-        demo: true,
-        fileName: file.value.name,
-        totalSize: file.value.size,
-        totalChunks: totalChunks.value,
-        videoMd5: fileMd5.value
-      })
+    if (!fileMd5.value) {
+      phase.value = 'hashing'
+      hashProgress.value = 0
+      const md5 = await (demo ? readLocal(target, signal) : computeFileMd5(target, signal))
+      stopIfAborted(signal)
+      fileMd5.value = md5
+    }
+    const meta = {
+      fileName: target.name,
+      totalSize: target.size,
+      totalChunks: totalChunks.value,
+      fileMd5: fileMd5.value
+    }
+    const result = demo
+      ? {
+          demo: true,
+          file: target,
+          fileName: meta.fileName,
+          totalSize: meta.totalSize,
+          totalChunks: meta.totalChunks,
+          videoMd5: meta.fileMd5
+        }
+      : await upload(target, meta, signal)
+    stopIfAborted(signal)
+    phase.value = 'done'
+    emit('uploaded', result)
+  } catch (err) {
+    if (signal.aborted) return
+    phase.value = 'error'
+    if (err.status === 401) {
+      emit('expired')
       return
     }
-    await checkAndContinue(sessionSignal)
-  } catch (err) {
-    if (sessionSignal.aborted) return
-    phase.value = 'error'
-    error.value = err?.message || '上传失败'
+    error.value = demo
+      ? '无法读取本地视频，请重试或更换文件。'
+      : err.name === 'AbortError'
+        ? '请求超时，请重试。'
+        : err.message || '连接中断，请重试。'
+  } finally {
+    if (session?.signal === signal) session = null
   }
 }
 
-async function resumeUpload() {
-  if (!file.value || busy.value) return
-  if (props.demoMode || !fileMd5.value || !totalChunks.value) {
-    await startUpload()
-    return
-  }
-  error.value = ''
-  fatal.value = false
-  const sessionSignal = newSessionSignal()
-  try {
-    await checkAndContinue(sessionSignal)
-  } catch (err) {
-    if (sessionSignal.aborted) return
-    phase.value = 'error'
-    error.value = err?.message || '续传失败'
-  }
-}
-
-function onPrimaryClick() {
-  if (phase.value === 'partial' || phase.value === 'error') {
-    resumeUpload()
-  } else {
-    startUpload()
-  }
-}
-
-onBeforeUnmount(() => {
-  abortActiveSession()
-})
+watch(() => props.demoMode, reset)
+onBeforeUnmount(pause)
+defineExpose({ pause, reset })
 </script>
 
 <template>
-  <div class="card">
-    <h2 style="margin-bottom: 14px">分片上传（5MB / 片，3 并发，失败自动重试）</h2>
-    <div class="row">
-      <input type="file" accept="video/*" :disabled="busy" @change="onFileChange" />
-      <button class="btn" :disabled="primaryDisabled" @click="onPrimaryClick">
-        {{ primaryLabel }}
-      </button>
-    </div>
-
-    <p v-if="file" class="muted" style="margin-top: 10px">
-      已选择：{{ file.name }}（{{ formatSize(file.size) }}，共 {{ totalChunks || Math.ceil(file.size / CHUNK_SIZE) }} 片）
-    </p>
-
-    <div v-if="statusText || progress > 0" style="margin-top: 14px">
-      <div class="progress">
-        <div :style="{ width: progress + '%' }"></div>
+  <section
+    class="uploader"
+    :class="{ hovering: dragDepth > 0 && !busy }"
+    @dragenter.prevent="dragDepth++"
+    @dragleave.prevent="dragDepth = Math.max(0, dragDepth - 1)"
+    @dragover.prevent
+    @drop.prevent="drop"
+  >
+    <input
+      ref="input"
+      hidden
+      type="file"
+      accept="video/*,.mkv,.avi,.mov,.webm,.m4v,.flv"
+      :disabled="busy"
+      @change="pick"
+    />
+    <button v-if="!file" class="drop-zone" type="button" @click="input.click()">
+      <span class="symbol">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 16V3m-5 5 5-5 5 5M4 14v4a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-4" />
+        </svg>
+      </span>
+      <strong>{{ dragDepth ? '松开以添加视频' : '拖放视频到这里' }}</strong>
+      <span class="formats">支持 MP4、MOV、WebM 等视频格式</span>
+      <span class="choose">选择视频文件</span>
+    </button>
+    <div v-else class="selected">
+      <div class="file-line">
+        <span class="symbol">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="3" />
+            <path d="m10 9 5 3-5 3Z" />
+          </svg>
+        </span>
+        <div class="file-meta">
+          <strong :title="file.name">{{ file.name }}</strong>
+          <span>{{ formatSize(file.size) }}</span>
+        </div>
+        <button v-if="!busy" class="remove" aria-label="移除视频" type="button" @click="reset">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12m0-12L6 18" /></svg>
+        </button>
       </div>
-      <p class="muted" style="margin-top: 8px">{{ statusText }}</p>
-      <p v-if="totalChunks" class="muted" style="margin-top: 4px">
-        已确认分片：{{ completedCount }} / {{ totalChunks }}
-      </p>
+      <div v-if="inProgress" class="transfer">
+        <div class="state">
+          <span role="status">{{ status }}</span>
+          <span>{{ progress }}%</span>
+        </div>
+        <progress max="100" :value="progress" :aria-label="status" />
+      </div>
     </div>
-
-    <p v-if="deduplicated" class="badge badge-3" style="margin-top: 10px">
-      秒传命中（未上传任何字节）
+    <p v-if="error" role="alert" class="failure">{{ error }}</p>
+    <p class="note">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 11v5m0-9v.3" />
+      </svg>
+      {{
+        demoMode
+          ? '演示模式下，视频仅保留在本机，分析结果为示例。'
+          : mockEnabled
+            ? '文件将保存到服务器，转写与摘要使用模拟数据。请勿上传敏感视频。'
+            : '文件将上传至服务器，重新选择同一视频可断点续传。'
+      }}
     </p>
-
-    <div
-      v-if="failedChunks.length > 0"
-      style="margin-top: 12px; border: 1px solid #4a3a1a; background: #2a2313; border-radius: 10px; padding: 12px"
-    >
-      <p style="margin: 0; color: #f5a524">
-        ⚠️ {{ failedChunks.length }} 个分片未完成：{{ failedSummary }}
-        <span v-if="failedChunks.length > 20"> ...</span>
-      </p>
-      <p class="muted" style="margin: 6px 0 0">
-        点击上方「重试失败分片」即可，只会补传缺失分片，不会重传整个文件。
-      </p>
+    <div v-if="file && phase !== 'done'" class="actions">
+      <button v-if="busy" type="button" class="quiet" @click="pause">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14" /></svg>
+        {{ phase === 'merging' ? '停止等待' : '暂停' }}
+      </button>
+      <template v-else>
+        <button type="button" class="quiet" @click="input.click()">更换视频</button>
+        <button type="button" class="go" @click="start">{{ primaryLabel }}</button>
+      </template>
     </div>
-
-    <p v-if="error" class="error" style="margin-top: 10px">{{ error }}</p>
-  </div>
+  </section>
 </template>
+
+<style scoped>
+.uploader {
+  --green: #006c60;
+  --line: #dce5e4;
+  color: #1c3432;
+  font-size: 14px;
+  text-align: left;
+  margin-top: 18px;
+  width: 100%;
+}
+.uploader * {
+  box-sizing: border-box;
+}
+.uploader button {
+  font: inherit;
+  color: inherit;
+  background: white;
+  border: none;
+  cursor: pointer;
+}
+.uploader button:focus-visible {
+  outline: 3px solid #239689;
+  outline-offset: 3px;
+}
+.uploader svg {
+  display: block;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.uploader .drop-zone,
+.selected {
+  width: 100%;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  transition:
+    border-color 0.16s,
+    background-color 0.16s;
+}
+.uploader .drop-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 31px 12px 26px;
+  border: 1.5px dashed #b4ccc7;
+  background-color: #fbfdfc;
+  text-align: center;
+}
+.drop-zone > * {
+  pointer-events: none;
+}
+.uploader .drop-zone:hover,
+.hovering .drop-zone,
+.hovering .selected {
+  border-color: var(--green);
+  background: #f1faf7;
+}
+.symbol {
+  display: grid;
+  place-items: center;
+  background: #e2f3ee;
+  color: var(--green);
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  flex: none;
+}
+.drop-zone .symbol {
+  width: 50px;
+  height: 50px;
+  margin-bottom: 5px;
+  border-radius: 16px;
+}
+.symbol svg {
+  width: 24px;
+  height: 24px;
+}
+.drop-zone strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+.formats,
+.file-meta span,
+.note,
+.state {
+  color: #5e726f;
+  font-size: 13px;
+}
+.choose,
+.actions button {
+  min-height: 40px;
+  padding: 9px 18px;
+  border-radius: 10px;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.choose {
+  margin-top: 12px;
+}
+.choose,
+.actions .go {
+  background: var(--green);
+  color: white;
+}
+.drop-zone:hover .choose,
+.actions .go:hover {
+  background: #00574e;
+}
+.selected {
+  padding: 16px;
+}
+.file-line,
+.state,
+.note,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.file-meta {
+  flex: 1;
+  min-width: 0;
+}
+.file-meta strong {
+  display: block;
+  margin-bottom: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.uploader .remove {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  color: #647873;
+  border-radius: 8px;
+  padding: 0;
+}
+.uploader .remove:hover,
+.actions .quiet:hover {
+  background: #edf5f2;
+}
+.transfer {
+  margin-top: 18px;
+}
+.state {
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.state span:last-child {
+  color: var(--green);
+}
+progress {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border: 0;
+  background: #e5eeeb;
+  border-radius: 6px;
+  overflow: hidden;
+  accent-color: var(--green);
+}
+progress::-webkit-progress-bar {
+  background: #e5eeeb;
+}
+progress::-webkit-progress-value {
+  background: var(--green);
+  border-radius: 6px;
+}
+progress::-moz-progress-bar {
+  background: var(--green);
+  border-radius: 6px;
+}
+.note,
+.failure {
+  margin: 14px 0 0;
+  gap: 7px;
+  align-items: flex-start;
+  line-height: 1.65;
+}
+.note svg {
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+}
+.failure {
+  color: #ad382e;
+  overflow-wrap: anywhere;
+}
+.actions {
+  justify-content: flex-end;
+  margin-top: 22px;
+}
+.actions .quiet {
+  border: 1px solid var(--line);
+}
+@media (max-width: 520px) {
+  .actions {
+    gap: 8px;
+  }
+  .actions button {
+    flex: 1;
+    padding: 10px 6px;
+    min-height: 44px;
+  }
+  .selected {
+    padding: 12px;
+  }
+  .file-line {
+    gap: 8px;
+  }
+  .formats {
+    font-size: 12px;
+  }
+}
+</style>
